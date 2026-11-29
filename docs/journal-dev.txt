@@ -89,3 +89,501 @@ PS C:\Users\R I B\terraformcloudproject> git add .
 
 PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add test captures and plan output"
 
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject\environments\dev"
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform providers lock -platform=linux_amd64 -platform=windows_amd64
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "..\..\bootstrap"
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform providers lock -platform=linux_amd64 -platform=windows_amd64
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> cd ..
+PS C:\Users\R I B\terraformcloudproject> "* text=auto`n*.yml text eol=lf`n*.tf text eol=lf" | Set-Content -Path .gitattributes -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> @'
+variable "github_repo" {
+  description = "Depot GitHub autorise (proprietaire/depot)"
+  type        = string
+  default     = "Ayet-wachem/terraformcloudproject"
+}
+
+resource "aws_iam_openid_connect_provider" "github" {
+  url             = "https://token.actions.githubusercontent.com"
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1", "1c58a3a8518e8759bf075b76b750d4f2df264fcd"]
+}
+
+# ---------- Role PLAN : lecture seule, pour les Pull Requests ----------
+data "aws_iam_policy_document" "github_plan_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:sub"
+      values = [
+        "repo:${var.github_repo}:pull_request",
+        "repo:${var.github_repo}:ref:refs/heads/*",
+      ]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "github_plan_state" {
+  statement {
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = [aws_s3_bucket.state.arn]
+  }
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.state.arn}/*"]
+  }
+  statement {
+    actions   = ["s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.state.arn}/*.tflock"]
+  }
+}
+
+resource "aws_iam_role" "github_plan" {
+  name               = "${var.project_name}-github-plan"
+  assume_role_policy = data.aws_iam_policy_document.github_plan_trust.json
+}
+
+resource "aws_iam_role_policy_attachment" "github_plan_readonly" {
+  role       = aws_iam_role.github_plan.name
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
+
+resource "aws_iam_role_policy" "github_plan_state" {
+  name   = "state-access"
+  role   = aws_iam_role.github_plan.id
+  policy = data.aws_iam_policy_document.github_plan_state.json
+}
+
+# ---------- Role APPLY : uniquement depuis un environment GitHub ----------
+data "aws_iam_policy_document" "github_apply_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:sub"
+      values = [
+        "repo:${var.github_repo}:environment:dev",
+        "repo:${var.github_repo}:environment:test",
+        "repo:${var.github_repo}:environment:prod",
+      ]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_apply" {
+  name               = "${var.project_name}-github-apply"
+  assume_role_policy = data.aws_iam_policy_document.github_apply_trust.json
+}
+
+# Terraform cree des roles IAM : droits larges, compenses par la validation manuelle
+resource "aws_iam_role_policy_attachment" "github_apply_admin" {
+  role       = aws_iam_role.github_apply.name
+  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+}
+
+output "github_plan_role_arn" {
+  value = aws_iam_role.github_plan.arn
+}
+
+output "github_apply_role_arn" {
+  value = aws_iam_role.github_apply.arn
+}
+'@ | Set-Content -Path bootstrap\github-oidc.tf -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> cd bootstrap
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform fmt
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform validate
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform plan
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> @'
+name: Terraform
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "modules/**"
+      - "environments/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environnement cible"
+        type: choice
+        options: [dev, test, prod]
+        default: dev
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+env:
+  AWS_REGION: eu-west-3
+  TF_IN_AUTOMATION: "true"
+
+concurrency:
+  group: terraform-${{ github.event.inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  context:
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.pick.outputs.environment }}
+    steps:
+      - id: pick
+        env:
+          INPUT_ENV: ${{ github.event.inputs.environment }}
+        run: echo "environment=${INPUT_ENV:-dev}" >> "$GITHUB_OUTPUT"
+
+  quality:
+    name: fmt + validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+          terraform_wrapper: false
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive
+      - name: Terraform validate (tous les environnements)
+        run: |
+          for dir in environments/*/; do
+            if ls "$dir"*.tf >/dev/null 2>&1; then
+              echo "== $dir"
+              terraform -chdir="$dir" init -backend=false -input=false
+              terraform -chdir="$dir" validate
+            fi
+          done
+
+  plan:
+    name: plan (${{ needs.context.outputs.environment }})
+    needs: [context, quality]
+    runs-on: ubuntu-latest
+    env:
+      ENV_DIR: environments/${{ needs.context.outputs.environment }}
+      TF_VAR_environment: ${{ needs.context.outputs.environment }}
+      TF_VAR_owner: ${{ vars.OWNER || 'ayet' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Terraform init
+        run: terraform -chdir="$ENV_DIR" init -input=false
+      - name: Terraform plan
+        run: terraform -chdir="$ENV_DIR" plan -input=false -out="$GITHUB_WORKSPACE/tfplan"
+      - name: Plan lisible
+        run: |
+          terraform -chdir="$ENV_DIR" show -no-color "$GITHUB_WORKSPACE/tfplan" > "$GITHUB_WORKSPACE/plan.txt"
+          { echo "### Terraform plan (${{ needs.context.outputs.environment }})"; echo '```'; head -c 60000 "$GITHUB_WORKSPACE/plan.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ needs.context.outputs.environment }}
+          path: |
+            tfplan
+            plan.txt
+          retention-days: 7
+      - name: Commentaire sur la Pull Request
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = fs.readFileSync('plan.txt', 'utf8');
+            if (plan.length > 60000) { plan = plan.slice(0, 60000) + '\n... (plan tronque)'; }
+            const fence = '`'.repeat(3);
+            const body = '### Terraform plan (${{ needs.context.outputs.environment }})\n' + fence + '\n' + plan + '\n' + fence;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: body
+            });
+
+  apply:
+    name: apply (${{ needs.context.outputs.environment }})
+    needs: [context, plan]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.context.outputs.environment }}
+    env:
+      ENV_DIR: environments/${{ needs.context.outputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ needs.context.outputs.environment }}
+      - name: Terraform init
+        run: terraform -chdir="$ENV_DIR" init -input=false
+      - name: Terraform apply (plan valide)
+        run: terraform -chdir="$ENV_DIR" apply -input=false "$GITHUB_WORKSPACE/tfplan"
+'@ | Set-Content -Path .github\workflows\terraform.yml -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> git add .
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "ci: add GitHub Actions pipeline and OIDC roles"
+
+PS C:\Users\R I B\terraformcloudproject> git remote add origin https://github.com/Ayet-wachem/terraformcloudproject.git
+
+PS C:\Users\R I B\terraformcloudproject> git push -u origin main
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject\bootstrap"
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform output
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> Get-ChildItem "C:\Users\R I B\terraformcloudproject\bootstrap"
+
+
+    Répertoire: C:\Users\R I
+    B\terraformcloudproject\bootstrap
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+d-----        2026-11-29     20:20                .terrafor
+                                                  m
+-a----        2026-11-29     22:55           1462 .terrafor
+                                                  m.lock.hc
+                                                  l
+-a----        2026-11-29     22:56           3423 github-oi
+                                                  dc.tf
+-a----        2026-11-29     20:18           1328 main.tf
+-a----        2026-11-29     20:34           6246 terraform
+                                                  .tfstate
+-a----        2026-11-29     20:34            747 terraform
+                                                  .tfstate.
+                                                  backup
+
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> (Get-Content bootstrap\github-oidc.tf).Count
+110
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject\environments\dev"
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform graph | dot -Tpng -o ..\..\docs\graphe-terraform.png
+dot : Le terme «dot» n'est pas reconnu comme nom d'applet de commande, fonction, fichier de script ou programme 
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin d'accès existe, vérifiez que le chemin d'accès est correct 
+et réessayez.
+Au caractère Ligne:1 : 19
++ terraform graph | dot -Tpng -o ..\..\docs\graphe-terraform.png
++                   ~~~
+    + CategoryInfo          : ObjectNotFound: (dot:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+dot : Le terme «dot» n'est pas reconnu comme nom d'applet
+de commande, fonction, fichier de script ou programme
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin
+d'accès existe, vérifiez que le chemin d'accès est correct
+et réessayez.
+Au caractère Ligne:1 : 19
++ terraform graph | dot -Tpng -o
+..\..\docs\graphe-terraform.png
++                   ~~~
+    + CategoryInfo          : ObjectNotFound: (dot:String)
+    [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> winget install Graphviz.Graphviz
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> dot -V
+dot : Le terme «dot» n'est pas reconnu comme nom d'applet de commande, fonction, fichier de script ou programme 
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin d'accès existe, vérifiez que le chemin d'accès est correct 
+et réessayez.
+Au caractère Ligne:1 : 1
++ dot -V
++ ~~~
+    + CategoryInfo          : ObjectNotFound: (dot:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+dot : Le terme «dot» n'est pas reconnu comme nom d'applet
+de commande, fonction, fichier de script ou programme
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin
+d'accès existe, vérifiez que le chemin d'accès est correct
+et réessayez.
+Au caractère Ligne:1 : 1
++ dot -V
++ ~~~
+    + CategoryInfo          : ObjectNotFound: (dot:String)
+    [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Test-Path "C:\Program Files\Graphviz\bin\dot.exe"
+True
+PS C:\Users\R I B\terraformcloudproject\environments\dev> & "C:\Program Files\Graphviz\bin\dot.exe" -V
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform graph | & "C:\Program Files\Graphviz\bin\dot.exe" -Tpng -o ..\..\docs\graphe-terraform.png
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $env:Path += ";C:\Program Files\Graphviz\bin"
+PS C:\Users\R I B\terraformcloudproject\environments\dev> dot -V
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> winget install Graphviz.Graphviz
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform graph | Set-Clipboard
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> @'
+variable "github_repo" {
+  description = "Depot GitHub autorise (proprietaire/depot)"
+  type        = string
+  default     = "Ayet-wachem/terraformcloudproject"
+}
+
+resource "aws_iam_openid_connect_provider" "github" {
+  url             = "https://token.actions.githubusercontent.com"
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1", "1c58a3a8518e8759bf075b76b750d4f2df264fcd"]
+}
+
+data "aws_iam_policy_document" "github_plan_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:sub"
+      values = [
+        "repo:${var.github_repo}:pull_request",
+        "repo:${var.github_repo}:ref:refs/heads/*",
+      ]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "github_plan_state" {
+  statement {
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = [aws_s3_bucket.state.arn]
+  }
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.state.arn}/*"]
+  }
+  statement {
+    actions   = ["s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.state.arn}/*.tflock"]
+  }
+}
+
+resource "aws_iam_role" "github_plan" {
+  name               = "${var.project_name}-github-plan"
+  assume_role_policy = data.aws_iam_policy_document.github_plan_trust.json
+}
+
+resource "aws_iam_role_policy_attachment" "github_plan_readonly" {
+  role       = aws_iam_role.github_plan.name
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
+
+resource "aws_iam_role_policy" "github_plan_state" {
+  name   = "state-access"
+  role   = aws_iam_role.github_plan.id
+  policy = data.aws_iam_policy_document.github_plan_state.json
+}
+
+data "aws_iam_policy_document" "github_apply_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:sub"
+      values = [
+        "repo:${var.github_repo}:environment:dev",
+        "repo:${var.github_repo}:environment:test",
+        "repo:${var.github_repo}:environment:prod",
+      ]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_apply" {
+  name               = "${var.project_name}-github-apply"
+  assume_role_policy = data.aws_iam_policy_document.github_apply_trust.json
+}
+
+resource "aws_iam_role_policy_attachment" "github_apply_admin" {
+  role       = aws_iam_role.github_apply.name
+  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+}
+
+output "github_plan_role_arn" {
+  value = aws_iam_role.github_plan.arn
+}
+
+output "github_apply_role_arn" {
+  value = aws_iam_role.github_apply.arn
+}
+'@ | Set-Content -Path bootstrap\github-oidc.tf -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> (Get-Content bootstrap\github-oidc.tf).Count
+107
+PS C:\Users\R I B\terraformcloudproject> cd bootstrap
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform fmt
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform validate
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform plan
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform apply
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git status
+
+PS C:\Users\R I B\terraformcloudproject> git remote -v
+
+PS C:\Users\R I B\terraformcloudproject> git log --oneline -3
+
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\journal-dev.txt -Pattern "AKIA","aws_secret","SecretString","password" -SimpleMatch
