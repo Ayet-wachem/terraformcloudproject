@@ -774,3 +774,260 @@ PS C:\Users\R I B\terraformcloudproject> git commit -m "ci: debug OIDC claims"
 
 PS C:\Users\R I B\terraformcloudproject> git push
 
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> $f = "bootstrap\github-oidc.tf"
+PS C:\Users\R I B\terraformcloudproject> (Get-Content $f -Raw).Replace('"Ayet-wachem/terraformcloudproject"', '"Ayet-wachem@153028984/terraformcloudproject@1477099458"') | Set-Content $f -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path $f -Pattern "153028984"
+
+bootstrap\github-oidc.tf:4:  default     =
+"Ayet-wachem@153028984/terraformcloudproject@1477099458"
+
+
+PS C:\Users\R I B\terraformcloudproject> cd bootstrap
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform plan
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform apply
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> cd ..
+PS C:\Users\R I B\terraformcloudproject> git add bootstrap/github-oidc.tf
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "fix: use immutable repo IDs in OIDC trust policy"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> $f = ".github\workflows\terraform.yml"
+PS C:\Users\R I B\terraformcloudproject> $c = Get-Content $f -Raw
+PS C:\Users\R I B\terraformcloudproject> $c = [regex]::Replace($c, '(?s)      - name: Debug OIDC claims\r?\n.*?role=\$\{\{ vars\.AWS_PLAN_ROLE_ARN \}\}"\r?\n', '')
+PS C:\Users\R I B\terraformcloudproject> Set-Content $f $c -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path $f -Pattern "Debug"
+PS C:\Users\R I B\terraformcloudproject> (Get-Content $f).Count
+138
+PS C:\Users\R I B\terraformcloudproject> git add .
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "ci: remove OIDC debug step"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
+PS C:\Users\R I B\terraformcloudproject> git checkout -b feat/test-prod-envs
+
+PS C:\Users\R I B\terraformcloudproject> cd environments\dev
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd ..\..
+PS C:\Users\R I B\terraformcloudproject> @'
+locals {
+  name_prefix = "${var.project_name}-${var.environment}"
+  common_tags = {
+    Project     = var.project_name
+    Environment = var.environment
+    ManagedBy   = "Terraform"
+    Owner       = var.owner
+  }
+}
+
+provider "aws" {
+  region = var.aws_region
+  default_tags {
+    tags = local.common_tags
+  }
+}
+
+data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+module "network" {
+  source = "../../modules/network"
+
+  name_prefix              = local.name_prefix
+  vpc_cidr                 = var.vpc_cidr
+  azs                      = slice(data.aws_availability_zones.available.names, 0, 2)
+  public_subnet_cidrs      = [cidrsubnet(var.vpc_cidr, 8, 1), cidrsubnet(var.vpc_cidr, 8, 2)]
+  private_app_subnet_cidrs = [cidrsubnet(var.vpc_cidr, 8, 11), cidrsubnet(var.vpc_cidr, 8, 12)]
+  private_db_subnet_cidrs  = [cidrsubnet(var.vpc_cidr, 8, 21), cidrsubnet(var.vpc_cidr, 8, 22)]
+  enable_nat_gateway       = var.enable_nat_gateway
+}
+
+module "security" {
+  source = "../../modules/security"
+
+  name_prefix = local.name_prefix
+  vpc_id      = module.network.vpc_id
+}
+
+module "load_balancer" {
+  source = "../../modules/load-balancer"
+
+  name_prefix           = local.name_prefix
+  vpc_id                = module.network.vpc_id
+  public_subnet_ids     = module.network.public_subnet_ids
+  alb_security_group_id = module.security.alb_security_group_id
+}
+
+module "compute" {
+  source = "../../modules/compute"
+
+  name_prefix            = local.name_prefix
+  private_app_subnet_ids = module.network.private_app_subnet_ids
+  app_security_group_id  = module.security.app_security_group_id
+  instance_profile_name  = module.security.instance_profile_name
+  target_group_arn       = module.load_balancer.target_group_arn
+  instance_type          = var.instance_type
+  min_size               = var.min_size
+  max_size               = var.max_size
+  desired_capacity       = var.min_size
+  tags                   = local.common_tags
+
+  depends_on = [module.network]
+}
+
+module "storage" {
+  source = "../../modules/storage"
+
+  name_prefix   = local.name_prefix
+  force_destroy = var.environment != "prod"
+}
+
+module "database" {
+  source = "../../modules/database"
+
+  name_prefix             = local.name_prefix
+  private_db_subnet_ids   = module.network.private_db_subnet_ids
+  db_security_group_id    = module.security.db_security_group_id
+  instance_class          = var.db_instance_class
+  multi_az                = var.db_multi_az
+  backup_retention_period = var.db_backup_retention_days
+  skip_final_snapshot     = var.db_skip_final_snapshot
+}
+'@ | Set-Content -Path environments\dev\main.tf -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> foreach ($e in "test","prod") {
+  Copy-Item environments\dev\main.tf, environments\dev\outputs.tf, environments\dev\versions.tf, environments\dev\variables.tf, environments\dev\backend.tf, environments\dev\.terraform.lock.hcl, environments\dev\terraform.tfvars.example -Destination "environments\$e\"
+}
+PS C:\Users\R I B\terraformcloudproject> function Edit($path, $old, $new) {
+  (Get-Content $path -Raw).Replace($old, $new) | Set-Content $path -Encoding ascii
+}
+PS C:\Users\R I B\terraformcloudproject> Edit environments\test\backend.tf 'dev/terraform.tfstate' 'test/terraform.tfstate'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\test\variables.tf '"10.20.0.0/16"' '"10.30.0.0/16"'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\test\variables.tf 'default     = 4' 'default     = 3'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\test\terraform.tfvars.example '"dev"' '"test"'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\backend.tf 'dev/terraform.tfstate' 'prod/terraform.tfstate'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\variables.tf '"10.20.0.0/16"' '"10.40.0.0/16"'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\variables.tf '"t3.micro"' '"t3.small"'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\variables.tf 'default     = 4' 'default     = 6'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\terraform.tfvars.example '"dev"' '"prod"'
+PS C:\Users\R I B\terraformcloudproject> function Add-DbVars($env, $multiAz, $retention, $skip, $class) {
+Add-Content -Path "environments\$env\variables.tf" -Encoding ascii -Value @"
+
+variable "db_instance_class" {
+  description = "Classe de l'instance RDS"
+  type        = string
+  default     = "$class"
+}
+
+variable "db_multi_az" {
+  description = "Active le Multi-AZ de la base"
+  type        = bool
+  default     = $multiAz
+}
+
+variable "db_backup_retention_days" {
+  description = "Retention des sauvegardes en jours"
+  type        = number
+  default     = $retention
+}
+
+variable "db_skip_final_snapshot" {
+  description = "Ignore le snapshot final a la destruction"
+  type        = bool
+  default     = $skip
+}
+"@
+}
+PS C:\Users\R I B\terraformcloudproject> Add-DbVars dev  false 1 true  db.t3.micro
+PS C:\Users\R I B\terraformcloudproject> Add-DbVars test false 1 true  db.t3.micro
+PS C:\Users\R I B\terraformcloudproject> Add-DbVars prod true  7 false db.t3.small
+PS C:\Users\R I B\terraformcloudproject> "environment = `"test`"`nowner       = `"ayet`"" | Set-Content environments\test\terraform.tfvars -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> "environment = `"prod`"`nowner       = `"ayet`"" | Set-Content environments\prod\terraform.tfvars -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> terraform fmt -recursive
+
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem environments\test, environments\prod
+
+
+    Répertoire: C:\Users\R I
+    B\terraformcloudproject\environments\test
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+-a----        2026-11-29     22:53           1462 .terrafor
+                                                  m.lock.hc
+                                                  l
+-a----        2026-11-30     00:33            210 backend.t
+                                                  f
+-a----        2026-11-30     00:32           2557 main.tf
+-a----        2026-11-29     23:49           1157 outputs.t
+                                                  f
+-a----        2026-11-30     00:33             43 terraform
+                                                  .tfvars
+-a----        2026-11-30     00:33             51 terraform
+                                                  .tfvars.e
+                                                  xample
+-a----        2026-11-30     00:33           1698 variables
+                                                  .tf
+-a----        2026-11-29     20:37            150 versions.
+                                                  tf
+
+
+    Répertoire: C:\Users\R I
+    B\terraformcloudproject\environments\prod
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+-a----        2026-11-29     22:53           1462 .terrafor
+                                                  m.lock.hc
+                                                  l
+-a----        2026-11-30     00:33            210 backend.t
+                                                  f
+-a----        2026-11-30     00:32           2557 main.tf
+-a----        2026-11-29     23:49           1157 outputs.t
+                                                  f
+-a----        2026-11-30     00:33             43 terraform
+                                                  .tfvars
+-a----        2026-11-30     00:33             51 terraform
+                                                  .tfvars.e
+                                                  xample
+-a----        2026-11-30     00:33           1700 variables
+                                                  .tf
+-a----        2026-11-29     20:37            150 versions.
+                                                  tf
+
+
+PS C:\Users\R I B\terraformcloudproject> foreach ($e in "dev","test","prod") {
+  Write-Host "== $e"
+  terraform -chdir="environments\$e" init -input=false | Out-Null
+  terraform -chdir="environments\$e" validate
+  terraform -chdir="environments\$e" plan -input=false | Select-String "Plan:"
+}
+== dev
+
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+== test
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+== prod
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+
+

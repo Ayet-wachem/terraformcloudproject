@@ -53,3 +53,27 @@ variable "max_size" {
   type        = number
   default     = 4
 }
+
+variable "db_instance_class" {
+  description = "Classe de l'instance RDS"
+  type        = string
+  default     = "db.t3.micro"
+}
+
+variable "db_multi_az" {
+  description = "Active le Multi-AZ de la base"
+  type        = bool
+  default     = false
+}
+
+variable "db_backup_retention_days" {
+  description = "Retention des sauvegardes en jours"
+  type        = number
+  default     = 1
+}
+
+variable "db_skip_final_snapshot" {
+  description = "Ignore le snapshot final a la destruction"
+  type        = bool
+  default     = true
+}
