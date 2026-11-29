@@ -17,3 +17,8 @@ output "private_db_subnet_ids" {
   description = "IDs des sous-reseaux prives base de donnees"
   value       = module.network.private_db_subnet_ids
 }
+
+output "alb_dns_name" {
+  description = "URL (DNS) du Load Balancer"
+  value       = module.load_balancer.alb_dns_name
+}
