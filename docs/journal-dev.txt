@@ -1,6 +1,6 @@
 ﻿**********************
 Début de la transcription Windows PowerShell
-Heure de début : 20261129221253
+Heure de début : 20261129222535
 Nom d'utilisateur : LAPTOP-GM6NSLH0\R I B
 Utilisateur runAs :  LAPTOP-GM6NSLH0\R I B
 Nom de la configuration : 
@@ -17,8 +17,27 @@ PSRemotingProtocolVersion: 2.3
 SerializationVersion: 1.1.0.1
 **********************
 Transcription démarrée, le fichier de sortie est C:\Users\R I B\terraformcloudproject\docs\journal-dev.txt
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
-**********************
-Fin de la transcription Windows PowerShell
-Heure de fin : 20261129221300
-**********************
+PS C:\Users\R I B\terraformcloudproject> terraform init
+
+PS C:\Users\R I B\terraformcloudproject> terraform fmt -check -recursive ..\..
+
+PS C:\Users\R I B\terraformcloudproject> Get-Location
+
+Path
+----
+C:\Users\R I B\terraformcloudproject
+
+
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem Env: | Where-Object { $_.Name -like "TF_*" }
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject\environments\dev"
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Remove-Item Env:TF_CLI_ARGS -ErrorAction SilentlyContinue
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Remove-Item Env:TF_CLI_ARGS_plan -ErrorAction SilentlyContinue
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Remove-Item Env:TF_CLI_ARGS_apply -ErrorAction SilentlyContinue
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform validate
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform plan
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform apply tfplan
+
