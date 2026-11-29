@@ -587,3 +587,11 @@ PS C:\Users\R I B\terraformcloudproject> git remote -v
 PS C:\Users\R I B\terraformcloudproject> git log --oneline -3
 
 PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\journal-dev.txt -Pattern "AKIA","aws_secret","SecretString","password" -SimpleMatch
+PS C:\Users\R I B\terraformcloudproject> git diff bootstrap/github-oidc.tf
+
+PS C:\Users\R I B\terraformcloudproject> git restore bootstrap/github-oidc.tf
+
+PS C:\Users\R I B\terraformcloudproject> git add docs/journal-dev.txt
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add dev session journal"
+
