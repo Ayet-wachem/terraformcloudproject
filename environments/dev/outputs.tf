@@ -22,3 +22,13 @@ output "alb_dns_name" {
   description = "URL (DNS) du Load Balancer"
   value       = module.load_balancer.alb_dns_name
 }
+
+output "asg_name" {
+  description = "Nom de l'Auto Scaling Group"
+  value       = module.compute.asg_name
+}
+
+output "assets_bucket_name" {
+  description = "Nom du bucket S3"
+  value       = module.storage.bucket_name
+}
