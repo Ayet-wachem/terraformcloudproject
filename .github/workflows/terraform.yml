@@ -74,13 +74,6 @@ jobs:
         with:
           terraform_version: "~> 1.10"
           terraform_wrapper: false
-      - name: Debug OIDC claims
-        run: |
-          T=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
-          P=$(echo "$T" | cut -d. -f2 | tr '_-' '/+')
-          while [ $(( ${#P} % 4 )) -ne 0 ]; do P="${P}="; done
-          echo "$P" | base64 -d | jq '{sub, aud, repository, repository_owner}'
-          echo "role=${{ vars.AWS_PLAN_ROLE_ARN }}"
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
@@ -142,3 +135,4 @@ jobs:
         run: terraform -chdir="$ENV_DIR" init -input=false
       - name: Terraform apply (plan valide)
         run: terraform -chdir="$ENV_DIR" apply -input=false "$GITHUB_WORKSPACE/tfplan"
+
