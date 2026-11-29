@@ -1,0 +1,19 @@
+output "vpc_id" {
+  description = "ID du VPC"
+  value       = module.network.vpc_id
+}
+
+output "public_subnet_ids" {
+  description = "IDs des sous-reseaux publics"
+  value       = module.network.public_subnet_ids
+}
+
+output "private_app_subnet_ids" {
+  description = "IDs des sous-reseaux prives applicatifs"
+  value       = module.network.private_app_subnet_ids
+}
+
+output "private_db_subnet_ids" {
+  description = "IDs des sous-reseaux prives base de donnees"
+  value       = module.network.private_db_subnet_ids
+}
