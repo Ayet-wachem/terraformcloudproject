@@ -41,3 +41,51 @@ PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform plan
 
 PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform apply tfplan
 
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform apply
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform output
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..10 | ForEach-Object {
+  $r = Invoke-WebRequest -UseBasicParsing "http://$url"
+  [regex]::Match($r.Content, 'Host: [^<]+').Value
+  Start-Sleep 1
+}
+Host: ip-10-20-11-6.eu-west-3.compute.internal
+Host: ip-10-20-12-106.eu-west-3.compute.internal
+Host: ip-10-20-11-6.eu-west-3.compute.internal
+Host: ip-10-20-12-106.eu-west-3.compute.internal
+Host: ip-10-20-11-6.eu-west-3.compute.internal
+Host: ip-10-20-12-106.eu-west-3.compute.internal
+Host: ip-10-20-11-6.eu-west-3.compute.internal
+Host: ip-10-20-12-106.eu-west-3.compute.internal
+Host: ip-10-20-11-6.eu-west-3.compute.internal
+Host: ip-10-20-12-106.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ep = (terraform output -raw db_endpoint).Split(":")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws rds describe-db-instances --db-instance-identifier cloud5-dev-db --query "DBInstances[0].[PubliclyAccessible,StorageEncrypted]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Test-NetConnection $ep -Port 3306
+AVERTISSEMENT : TCP connect to (10.20.22.14 : 3306) failed
+AVERTISSEMENT : Ping to 10.20.22.14 failed with status: TimedOut
+
+
+ComputerName           : cloud5-dev-db.c9u260gue7yl.eu-west-3.rds.amazonaws.com
+RemoteAddress          : 10.20.22.14
+RemotePort             : 3306
+InterfaceAlias         : Wi-Fi
+SourceAddress          : 192.168.1.143
+PingSucceeded          : False
+PingReplyDetails (RTT) : 0 ms
+TcpTestSucceeded       : False
+
+
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd ..\..
+PS C:\Users\R I B\terraformcloudproject> git add .
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add test captures and plan output"
+
