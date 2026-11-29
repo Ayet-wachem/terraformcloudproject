@@ -1,0 +1,24 @@
+﻿**********************
+Début de la transcription Windows PowerShell
+Heure de début : 20261129221253
+Nom d'utilisateur : LAPTOP-GM6NSLH0\R I B
+Utilisateur runAs :  LAPTOP-GM6NSLH0\R I B
+Nom de la configuration : 
+Ordinateur : LAPTOP-GM6NSLH0 (Microsoft Windows NT 10.0.26200.0)
+Application hôte : C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+ID de processus : 33528
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+Transcription démarrée, le fichier de sortie est C:\Users\R I B\terraformcloudproject\docs\journal-dev.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
+**********************
+Fin de la transcription Windows PowerShell
+Heure de fin : 20261129221300
+**********************

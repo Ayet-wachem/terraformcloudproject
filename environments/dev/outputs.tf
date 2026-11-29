@@ -32,3 +32,13 @@ output "assets_bucket_name" {
   description = "Nom du bucket S3"
   value       = module.storage.bucket_name
 }
+
+output "db_endpoint" {
+  description = "Adresse de connexion de la base (privee)"
+  value       = module.database.db_endpoint
+}
+
+output "db_secret_arn" {
+  description = "ARN du secret contenant le mot de passe de la base"
+  value       = module.database.master_secret_arn
+}

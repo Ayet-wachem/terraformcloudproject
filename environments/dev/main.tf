@@ -71,3 +71,11 @@ module "storage" {
   name_prefix   = local.name_prefix
   force_destroy = true
 }
+
+module "database" {
+  source = "../../modules/database"
+
+  name_prefix           = local.name_prefix
+  private_db_subnet_ids = module.network.private_db_subnet_ids
+  db_security_group_id  = module.security.db_security_group_id
+}
