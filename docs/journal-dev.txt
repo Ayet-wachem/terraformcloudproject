@@ -2878,3 +2878,273 @@ PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs\*.md | Select-Object
 PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject\environments\dev"
 PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
 
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform apply
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Start-Transcript -Path ..\..\docs\test-panne.txt -Force
+Transcription démarrée, le fichier de sortie est ..\..\docs\test-panne.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "URL = $url"
+URL = cloud5-dev-alb-234133583.eu-west-3.elb.amazonaws.com
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ids = aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].InstanceId" --output text
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "Instances = $ids"
+Instances = i-03ebb105b1140e9a5	i-07a479287b3a5236b
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Avant panne ---"
+--- Avant panne ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..4 | ForEach-Object { [regex]::Match((Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 10).Content, 'Host: [^<]+').Value; Start-Sleep 1 }
+Host: ip-10-20-12-141.eu-west-3.compute.internal
+Host: ip-10-20-11-216.eu-west-3.compute.internal
+Host: ip-10-20-12-141.eu-west-3.compute.internal
+Host: ip-10-20-11-216.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $first = ($ids -split "\s+")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Suppression de l'instance $first ---"
+--- Suppression de l'instance i-03ebb105b1140e9a5 ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 terminate-instances --instance-ids $first
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Service pendant la panne et la récupération ---"
+--- Service pendant la panne et la récupération ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..40 | ForEach-Object {
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; "$(Get-Date -Format HH:mm:ss) OK " + [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "$(Get-Date -Format HH:mm:ss) erreur" }
+  Start-Sleep 5
+}
+09:14:34 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « 
+502 Bad Gateway
+
+502 Bad Gateway
+
+
+ »
+09:14:39 erreur
+09:14:44 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Le délai de l’opération a expiré. »
+09:14:54 erreur
+09:14:59 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:04 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:10 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:20 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:25 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:30 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:35 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:40 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:45 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:50 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:55 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:00 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:05 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:10 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:21 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:26 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:31 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:36 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:41 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:46 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:51 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:56 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:01 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:06 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:12 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:17 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:22 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:27 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:32 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:37 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:42 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:48 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:53 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:58 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Instances après récupération ---"
+--- Instances après récupération ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running,pending" --query "Reservations[].Instances[].[InstanceId,State.Name]" --output text
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running,pending" --query "Reservations[].Instances[].[InstanceId,State.Name]" --output text
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $db = (terraform output -raw db_endpoint) -replace ':.*',''
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Test-NetConnection $db -Port 3306 | Select-Object ComputerName, TcpTestSucceeded
+AVERTISSEMENT : TCP connect to (10.20.22.205 : 3306) failed
+AVERTISSEMENT : Ping to 10.20.22.205 failed with status: TimedOut
+
+ComputerName                                           TcpT
+                                                       estS
+                                                       ucce
+                                                       eded
+------------                                           ----
+cloud5-dev-db.c9u260gue7yl.eu-west-3.rds.amazonaws.com ...e
+
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
+Transcription arrêtée, le fichier de sortie est C:\Users\R I B\terraformcloudproject\docs\test-panne.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git add docs
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add security/tests/costs/architecture and valid failure test evidence"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs\*.md | Select-Object Name
+PS C:\Users\R I B\terraformcloudproject> Get-Location
+
+Path
+----
+C:\Users\R I B\terraformcloudproject
+
+
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs | Select-Object Name
+
+Name
+----
+Capture d’écran 2026-11-29 214529.png
+Capture d’écran 2026-11-29 214746.png
+Capture d’écran 2026-11-29 215117.png
+Capture d’écran 2026-11-29 215234.png
+Capture d’écran 2026-11-29 215355.png
+Capture d’écran 2026-11-29 215450.png
+Capture d’écran 2026-11-29 215600.png
+Capture d’écran 2026-11-29 215736.png
+Capture d’écran 2026-11-29 220150.png
+Capture d’écran 2026-11-29 220600.png
+Capture d’écran 2026-11-29 220821.png
+Capture d’écran 2026-11-29 220911.png
+Capture d’écran 2026-11-29 221112.png
+Capture d’écran 2026-11-29 221129.png
+Capture d’écran 2026-11-29 221155.png
+Capture d’écran 2026-11-29 221330.png
+Capture d’écran 2026-11-29 221350.png
+Capture d’écran 2026-11-29 221420.png
+Capture d’écran 2026-11-29 222309.png
+Capture d’écran 2026-11-29 223901.png
+Capture d’écran 2026-11-29 223931.png
+Capture d’écran 2026-11-29 224005.png
+Capture d’écran 2026-11-29 224043.png
+Capture d’écran 2026-11-29 224105.png
+Capture d’écran 2026-11-29 234930.png
+Capture d’écran 2026-11-29 235722.png
+Capture d’écran 2026-11-29 235812.png
+Capture d’écran 2026-11-30 002027.png
+Capture d’écran 2026-11-30 003057.png
+Capture d’écran 2026-11-30 011127.png
+Capture d’écran 2026-11-30 011203.png
+Capture d’écran 2026-11-30 011304.png
+Capture d’écran 2026-11-30 012346.png
+journal-dev.txt
+plan-dev.txt
+test-panne.txt
+tests-dev.txt
+
+
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs\*.md | Select-Object Name
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\test-panne.txt -Pattern "URL =|Instances =|Suppression|OK |erreur|Terminating|Launching|Successful|InProgress" | Select-Object -First 60 | ForEach-Object { $_.Line }
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "URL = $url"
+URL = cloud5-dev-alb-234133583.eu-west-3.elb.amazonaws.com
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "Instances = $ids"
+Instances = i-03ebb105b1140e9a5	i-07a479287b3a5236b
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Suppression de l'instance $first ---"
+--- Suppression de l'instance i-03ebb105b1140e9a5 ---
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; "$(Get-Date -Format HH:mm:ss) OK " + [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "$(Get-Date -Format HH:mm:ss) erreur" }
+09:14:34 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : «
+09:14:39 erreur
+09:14:44 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Le délai de l’opération a expiré. »
+09:14:54 erreur
+09:14:59 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:04 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:10 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:20 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:25 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:30 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:35 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:40 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:45 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:50 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:55 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:00 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:05 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:10 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:21 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:26 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:31 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:36 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:41 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:46 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:51 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:56 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:01 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:06 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:12 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:17 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:22 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:27 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:32 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:37 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:42 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:48 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:53 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:58 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs\*.md | Select-Object Name
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\test-panne.txt -Pattern "URL =|Instances =|Suppression|OK |erreur|Terminating|Launching|Successful|InProgress" | Select-Object -First 60 | ForEach-Object { $_.Line }
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "URL = $url"
+URL = cloud5-dev-alb-234133583.eu-west-3.elb.amazonaws.com
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "Instances = $ids"
+Instances = i-03ebb105b1140e9a5	i-07a479287b3a5236b
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Suppression de l'instance $first ---"
+--- Suppression de l'instance i-03ebb105b1140e9a5 ---
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; "$(Get-Date -Format HH:mm:ss) OK " + [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "$(Get-Date -Format HH:mm:ss) erreur" }
+09:14:34 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : «
+09:14:39 erreur
+09:14:44 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Le délai de l’opération a expiré. »
+09:14:54 erreur
+09:14:59 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:04 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:10 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:20 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:25 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:30 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:35 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:40 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:45 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:50 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:55 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:00 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:05 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:10 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:21 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:26 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:31 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:36 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:41 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:46 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:51 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:56 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:01 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:06 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:12 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:17 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:22 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:27 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:32 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:37 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:42 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:48 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:53 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:58 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject> cd environments\dev
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd ..\..
