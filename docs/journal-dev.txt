@@ -1080,3 +1080,284 @@ PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
 
 PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
 
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject\environments\dev"
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Start-Transcript -Path "..\..\docs\tests-dev.txt"
+Transcription démarrée, le fichier de sortie est ..\..\docs\tests-dev.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform output
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..10 | ForEach-Object {
+  $r = Invoke-WebRequest -UseBasicParsing "http://$url"
+  [regex]::Match($r.Content, 'Host: [^<]+').Value
+  Start-Sleep 1
+}
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ep = (terraform output -raw db_endpoint).Split(":")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws rds describe-db-instances --db-instance-identifier cloud5-dev-db --query "DBInstances[0].[DBInstanceStatus,PubliclyAccessible,StorageEncrypted,MultiAZ]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Test-NetConnection $ep -Port 3306
+AVERTISSEMENT : TCP connect to (10.20.22.90 : 3306) failed
+AVERTISSEMENT : Ping to 10.20.22.90 failed with status: TimedOut
+
+
+ComputerName           : cloud5-dev-db.c9u260gue7yl.eu-west
+                         -3.rds.amazonaws.com
+RemoteAddress          : 10.20.22.90
+RemotePort             : 3306
+InterfaceAlias         : Wi-Fi
+SourceAddress          : 192.168.1.143
+PingSucceeded          : False
+PingReplyDetails (RTT) : 0 ms
+TcpTestSucceeded       : False
+
+
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws secretsmanager describe-secret --secret-id (terraform output -raw db_secret_arn) --query "[Name,RotationEnabled]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ids = aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].InstanceId" --output text
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $first = ($ids -split "\s+")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 stop-instances --instance-ids $first
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..30 | ForEach-Object {
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "erreur" }
+  Start-Sleep 2
+}
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names cloud5-dev-asg --query "AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
+Transcription arrêtée, le fichier de sortie est C:\Users\R I B\terraformcloudproject\docs\tests-dev.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws rds describe-db-instances --query "DBInstances[].DBInstanceIdentifier"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws elbv2 describe-load-balancers --query "LoadBalancers[].LoadBalancerName"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 describe-nat-gateways --filter "Name=state,Values=available" --query "NatGateways[].NatGatewayId"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs
+
+
+    Répertoire : C:\Users\R I B\terraformcloudproject\docs
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+-a----        2026-11-29     21:45         104820 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   214529.p
+                                                  ng
+-a----        2026-11-29     21:47          57307 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   214746.p
+                                                  ng
+-a----        2026-11-29     21:51          88292 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215117.p
+                                                  ng
+-a----        2026-11-29     21:52          72711 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215234.p
+                                                  ng
+-a----        2026-11-29     21:53         116784 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215355.p
+                                                  ng
+-a----        2026-11-29     21:54          47949 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215450.p
+                                                  ng
+-a----        2026-11-29     21:56          37630 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215600.p
+                                                  ng
+-a----        2026-11-29     21:57         114578 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215736.p
+                                                  ng
+-a----        2026-11-29     22:01          93353 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220150.p
+                                                  ng
+-a----        2026-11-29     22:06         119741 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220600.p
+                                                  ng
+-a----        2026-11-29     22:08         115430 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220821.p
+                                                  ng
+-a----        2026-11-29     22:09         175989 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220911.p
+                                                  ng
+-a----        2026-11-29     22:11         296142 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221112.p
+                                                  ng
+-a----        2026-11-29     22:11          23648 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221129.p
+                                                  ng
+-a----        2026-11-29     22:11          11891 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221155.p
+                                                  ng
+-a----        2026-11-29     22:13         292777 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221330.p
+                                                  ng
+-a----        2026-11-29     22:13         175246 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221350.p
+                                                  ng
+-a----        2026-11-29     22:14         141216 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221420.p
+                                                  ng
+-a----        2026-11-29     22:23         157558 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   222309.p
+                                                  ng
+-a----        2026-11-29     22:39         193865 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   223901.p
+                                                  ng
+-a----        2026-11-29     22:39          98361 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   223931.p
+                                                  ng
+-a----        2026-11-29     22:40          81087 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   224005.p
+                                                  ng
+-a----        2026-11-29     22:40         143276 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   224043.p
+                                                  ng
+-a----        2026-11-29     22:41          75244 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   224105.p
+                                                  ng
+-a----        2026-11-29     23:49         116174 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   234930.p
+                                                  ng
+-a----        2026-11-29     23:57          61307 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   235722.p
+                                                  ng
+-a----        2026-11-29     23:58         112582 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   235812.p
+                                                  ng
+-a----        2026-11-30     00:20          48418 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   002027.p
+                                                  ng
+-a----        2026-11-30     00:30         106471 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   003057.p
+                                                  ng
+-a----        2026-11-30     01:11          70964 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   011127.p
+                                                  ng
+-a----        2026-11-30     01:12         182652 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   011203.p
+                                                  ng
+-a----        2026-11-30     01:13         186368 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   011304.p
+                                                  ng
+-a----        2026-11-30     00:53          42925 journal-d
+                                                  ev.txt
+-a----        2026-11-29     22:12            388 plan-dev.
+                                                  txt
+-a----        2026-11-30     01:10           5396 tests-dev
+                                                  .txt
+
+
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\tests-dev.txt -Pattern "AKIA","password","SecretString" -SimpleMatch
+PS C:\Users\R I B\terraformcloudproject> git add docs
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add dev test results and captures"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
