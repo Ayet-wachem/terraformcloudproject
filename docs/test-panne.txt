@@ -1,6 +1,6 @@
 ﻿**********************
 Début de la transcription Windows PowerShell
-Heure de début : 20261130013334
+Heure de début : 20261130091417
 Nom d'utilisateur : LAPTOP-GM6NSLH0\R I B
 Utilisateur runAs :  LAPTOP-GM6NSLH0\R I B
 Nom de la configuration : 
@@ -18,78 +18,98 @@ SerializationVersion: 1.1.0.1
 **********************
 Transcription démarrée, le fichier de sortie est ..\..\docs\test-panne.txt
 PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "URL = $url"
+URL = cloud5-dev-alb-234133583.eu-west-3.elb.amazonaws.com
 PS C:\Users\R I B\terraformcloudproject\environments\dev> $ids = aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].InstanceId" --output text
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "Instances = $ids"
+Instances = i-03ebb105b1140e9a5	i-07a479287b3a5236b
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Avant panne ---"
+--- Avant panne ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..4 | ForEach-Object { [regex]::Match((Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 10).Content, 'Host: [^<]+').Value; Start-Sleep 1 }
+Host: ip-10-20-12-141.eu-west-3.compute.internal
+Host: ip-10-20-11-216.eu-west-3.compute.internal
+Host: ip-10-20-12-141.eu-west-3.compute.internal
+Host: ip-10-20-11-216.eu-west-3.compute.internal
 PS C:\Users\R I B\terraformcloudproject\environments\dev> $first = ($ids -split "\s+")[0]
-PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 stop-instances --instance-ids $first
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Suppression de l'instance $first ---"
+--- Suppression de l'instance i-03ebb105b1140e9a5 ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 terminate-instances --instance-ids $first
 
-PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..30 | ForEach-Object {
-  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "erreur" }
-  Start-Sleep 2
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Service pendant la panne et la récupération ---"
+--- Service pendant la panne et la récupération ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..40 | ForEach-Object {
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; "$(Get-Date -Format HH:mm:ss) OK " + [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "$(Get-Date -Format HH:mm:ss) erreur" }
+  Start-Sleep 5
 }
->> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
-erreur
-PS C:\Users\R I B\terraformcloudproject\environments\dev> aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names cloud5-dev-asg --query "AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]" --output table
+09:14:34 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « 
+502 Bad Gateway
+
+502 Bad Gateway
+
+
+ »
+09:14:39 erreur
+09:14:44 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Le délai de l’opération a expiré. »
+09:14:54 erreur
+09:14:59 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:04 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:10 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:20 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:25 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:30 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:35 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:40 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:45 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:50 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:55 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:00 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:05 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:10 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:21 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:26 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:31 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:36 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:41 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:46 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:51 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:56 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:01 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:06 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:12 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:17 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:22 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:27 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:32 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:37 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:42 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:48 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:53 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:58 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Instances après récupération ---"
+--- Instances après récupération ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running,pending" --query "Reservations[].Instances[].[InstanceId,State.Name]" --output text
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running,pending" --query "Reservations[].Instances[].[InstanceId,State.Name]" --output text
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $db = (terraform output -raw db_endpoint) -replace ':.*',''
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Test-NetConnection $db -Port 3306 | Select-Object ComputerName, TcpTestSucceeded
+AVERTISSEMENT : TCP connect to (10.20.22.205 : 3306) failed
+AVERTISSEMENT : Ping to 10.20.22.205 failed with status: TimedOut
+
+ComputerName                                           TcpT
+                                                       estS
+                                                       ucce
+                                                       eded
+------------                                           ----
+cloud5-dev-db.c9u260gue7yl.eu-west-3.rds.amazonaws.com ...e
+
 
 PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
 **********************
 Fin de la transcription Windows PowerShell
-Heure de fin : 20261130013440
+Heure de fin : 20261130091903
 **********************
