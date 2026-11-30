@@ -1031,3 +1031,52 @@ PS C:\Users\R I B\terraformcloudproject> foreach ($e in "dev","test","prod") {
 [1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
 
 
+PS C:\Users\R I B\terraformcloudproject> git add .
+Git touches it
+warning: in the working copy of 'environments/test/variables
+.tf', CRLF will be replaced by LF the next time Git touches
+it
+warning: in the working copy of 'environments/test/versions.
+tf', CRLF will be replaced by LF the next time Git touches i
+t
+PS C:\Users\R I B\terraformcloudproject> git status
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "feat: add test and prod environments"
+
+PS C:\Users\R I B\terraformcloudproject> git push -u origin feat/test-prod-envs
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
+PS C:\Users\R I B\terraformcloudproject> git log --oneline -3
+
+PS C:\Users\R I B\terraformcloudproject> foreach ($e in "dev","test","prod") {
+  Write-Host "== $e"
+  terraform -chdir="environments\$e" init -input=false | Out-Null
+  terraform -chdir="environments\$e" validate
+  terraform -chdir="environments\$e" plan -input=false | Select-String "Plan:"
+}
+== dev
+
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+== test
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+== prod
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
+PS C:\Users\R I B\terraformcloudproject> cd environments\dev
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
