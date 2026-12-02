@@ -1,0 +1,122 @@
+﻿**********************
+Début de la transcription Windows PowerShell
+Heure de début : 20261202105848
+Nom d'utilisateur : LAPTOP-GM6NSLH0\R I B
+Utilisateur runAs :  LAPTOP-GM6NSLH0\R I B
+Nom de la configuration : 
+Ordinateur : LAPTOP-GM6NSLH0 (Microsoft Windows NT 10.0.26200.0)
+Application hôte : C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+ID de processus : 18288
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+Transcription démarrée, le fichier de sortie est ..\..\docs\test-panne-2.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform apply
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform output
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..10 | ForEach-Object { try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "erreur" }; Start-Sleep 2 }
+Host: ip-10-20-12-199.eu-west-3.compute.internal
+Host: ip-10-20-11-156.eu-west-3.compute.internal
+Host: ip-10-20-12-199.eu-west-3.compute.internal
+Host: ip-10-20-11-156.eu-west-3.compute.internal
+Host: ip-10-20-12-199.eu-west-3.compute.internal
+Host: ip-10-20-11-156.eu-west-3.compute.internal
+Host: ip-10-20-12-199.eu-west-3.compute.internal
+Host: ip-10-20-11-156.eu-west-3.compute.internal
+Host: ip-10-20-12-199.eu-west-3.compute.internal
+Host: ip-10-20-11-156.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws autoscaling describe-auto-scaling-groups --region eu-west-3 --auto-scaling-group-names cloud5-dev-asg --query "AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 terminate-instances --region eu-west-3 --instance-ids i-03ae0cc22d988daf6 --query "TerminatingInstances[0].[InstanceId,CurrentState.Name]" --output text
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..60 | ForEach-Object { $t = Get-Date -Format "HH:mm:ss"; try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; "$t " + [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "$t erreur" }; Start-Sleep 3 }
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « 
+502 Bad Gateway
+
+502 Bad Gateway
+
+
+ »
+11:12:35 erreur
+11:12:38 Host: ip-10-20-11-156.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Le délai de l’opération a expiré. »
+11:12:42 erreur
+11:12:50 Host: ip-10-20-11-156.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Le délai de l’opération a expiré. »
+11:12:53 erreur
+11:13:01 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:04 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:07 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:10 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:13 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:16 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:19 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:22 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:25 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:29 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:32 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:35 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:38 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:41 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:44 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:47 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:50 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:53 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:56 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:13:59 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:02 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:05 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:08 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:14:12 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:15 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:14:18 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:21 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:14:24 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:27 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:14:30 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:33 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:14:36 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:39 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:14:43 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:46 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:14:49 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:52 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:14:55 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:14:58 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:15:01 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:15:04 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:15:07 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:15:11 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:15:14 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:15:17 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:15:20 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:15:23 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:15:26 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:15:29 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:15:32 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:15:35 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:15:38 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:15:41 Host: ip-10-20-12-41.eu-west-3.compute.internal
+11:15:45 Host: ip-10-20-11-156.eu-west-3.compute.internal
+11:15:48 Host: ip-10-20-12-41.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws autoscaling describe-auto-scaling-groups --region eu-west-3 --auto-scaling-group-names cloud5-dev-asg --query "AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws autoscaling describe-auto-scaling-groups --region eu-west-3 --auto-scaling-group-names cloud5-dev-asg --query "AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws autoscaling describe-auto-scaling-groups --region eu-west-3 --auto-scaling-group-names cloud5-dev-asg --query "AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
+**********************
+Fin de la transcription Windows PowerShell
+Heure de fin : 20261202111655
+**********************
