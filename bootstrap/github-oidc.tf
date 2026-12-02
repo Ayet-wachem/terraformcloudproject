@@ -1,7 +1,7 @@
 variable "github_repo" {
   description = "Depot GitHub autorise (proprietaire/depot)"
   type        = string
-  default     = "Ayet-wachem/terraformcloudproject"
+  default     = "Ayet-wachem@153028984/terraformcloudproject@1477099458"
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -108,3 +108,4 @@ output "github_plan_role_arn" {
 output "github_apply_role_arn" {
   value = aws_iam_role.github_apply.arn
 }
+

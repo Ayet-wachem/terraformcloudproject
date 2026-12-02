@@ -42,3 +42,5 @@ output "db_secret_arn" {
   description = "ARN du secret contenant le mot de passe de la base"
   value       = module.database.master_secret_arn
 }
+
+# test pipeline CI

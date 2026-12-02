@@ -587,3 +587,2830 @@ PS C:\Users\R I B\terraformcloudproject> git remote -v
 PS C:\Users\R I B\terraformcloudproject> git log --oneline -3
 
 PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\journal-dev.txt -Pattern "AKIA","aws_secret","SecretString","password" -SimpleMatch
+PS C:\Users\R I B\terraformcloudproject> git diff bootstrap/github-oidc.tf
+
+PS C:\Users\R I B\terraformcloudproject> git restore bootstrap/github-oidc.tf
+
+PS C:\Users\R I B\terraformcloudproject> git add docs/journal-dev.txt
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add dev session journal"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> git checkout -b test/pipeline
+
+PS C:\Users\R I B\terraformcloudproject> Add-Content environments\dev\outputs.tf "`n# test pipeline CI"
+PS C:\Users\R I B\terraformcloudproject> git add .
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "ci: test pipeline on pull request"
+
+PS C:\Users\R I B\terraformcloudproject> git push -u origin test/pipeline
+
+PS C:\Users\R I B\terraformcloudproject> aws iam get-role --role-name cloud5-github-plan --query "Role.AssumeRolePolicyDocument"
+
+PS C:\Users\R I B\terraformcloudproject> $e = aws cloudtrail lookup-events --region eu-west-3 --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity --max-results 1 --query "Events[0].CloudTrailEvent" --output text | ConvertFrom-Json
+PS C:\Users\R I B\terraformcloudproject> $e.requestParameters.roleArn
+PS C:\Users\R I B\terraformcloudproject> $e.additionalEventData.subjectFromWebIdentityToken
+PS C:\Users\R I B\terraformcloudproject> $e.errorMessage
+Not authorized to perform sts:AssumeRoleWithWebIdentity
+PS C:\Users\R I B\terraformcloudproject> git checkout test/pipeline
+
+PS C:\Users\R I B\terraformcloudproject> code .github\workflows\terraform.yml
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git checkout test/pipeline
+
+PS C:\Users\R I B\terraformcloudproject> @'
+name: Terraform
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "modules/**"
+      - "environments/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environnement cible"
+        type: choice
+        options: [dev, test, prod]
+        default: dev
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+env:
+  AWS_REGION: eu-west-3
+  TF_IN_AUTOMATION: "true"
+
+concurrency:
+  group: terraform-${{ github.event.inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  context:
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.pick.outputs.environment }}
+    steps:
+      - id: pick
+        env:
+          INPUT_ENV: ${{ github.event.inputs.environment }}
+        run: echo "environment=${INPUT_ENV:-dev}" >> "$GITHUB_OUTPUT"
+
+  quality:
+    name: fmt + validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+          terraform_wrapper: false
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive
+      - name: Terraform validate (tous les environnements)
+        run: |
+          for dir in environments/*/; do
+            if ls "$dir"*.tf >/dev/null 2>&1; then
+              echo "== $dir"
+              terraform -chdir="$dir" init -backend=false -input=false
+              terraform -chdir="$dir" validate
+            fi
+          done
+
+  plan:
+    name: plan (${{ needs.context.outputs.environment }})
+    needs: [context, quality]
+    runs-on: ubuntu-latest
+    env:
+      ENV_DIR: environments/${{ needs.context.outputs.environment }}
+      TF_VAR_environment: ${{ needs.context.outputs.environment }}
+      TF_VAR_owner: ${{ vars.OWNER || 'ayet' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+          terraform_wrapper: false
+      - name: Debug OIDC claims
+        run: |
+          T=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          P=$(echo "$T" | cut -d. -f2 | tr '_-' '/+')
+          while [ $(( ${#P} % 4 )) -ne 0 ]; do P="${P}="; done
+          echo "$P" | base64 -d | jq '{sub, aud, repository, repository_owner}'
+          echo "role=${{ vars.AWS_PLAN_ROLE_ARN }}"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Terraform init
+        run: terraform -chdir="$ENV_DIR" init -input=false
+      - name: Terraform plan
+        run: terraform -chdir="$ENV_DIR" plan -input=false -out="$GITHUB_WORKSPACE/tfplan"
+      - name: Plan lisible
+        run: |
+          terraform -chdir="$ENV_DIR" show -no-color "$GITHUB_WORKSPACE/tfplan" > "$GITHUB_WORKSPACE/plan.txt"
+          { echo "### Terraform plan (${{ needs.context.outputs.environment }})"; echo '```'; head -c 60000 "$GITHUB_WORKSPACE/plan.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ needs.context.outputs.environment }}
+          path: |
+            tfplan
+            plan.txt
+          retention-days: 7
+      - name: Commentaire sur la Pull Request
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = fs.readFileSync('plan.txt', 'utf8');
+            if (plan.length > 60000) { plan = plan.slice(0, 60000) + '\n... (plan tronque)'; }
+            const fence = '`'.repeat(3);
+            const body = '### Terraform plan (${{ needs.context.outputs.environment }})\n' + fence + '\n' + plan + '\n' + fence;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: body
+            });
+
+  apply:
+    name: apply (${{ needs.context.outputs.environment }})
+    needs: [context, plan]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.context.outputs.environment }}
+    env:
+      ENV_DIR: environments/${{ needs.context.outputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ needs.context.outputs.environment }}
+      - name: Terraform init
+        run: terraform -chdir="$ENV_DIR" init -input=false
+      - name: Terraform apply (plan valide)
+        run: terraform -chdir="$ENV_DIR" apply -input=false "$GITHUB_WORKSPACE/tfplan"
+'@ | Set-Content -Path .github\workflows\terraform.yml -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> (Get-Content .github\workflows\terraform.yml).Count
+144
+PS C:\Users\R I B\terraformcloudproject> git add .
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "ci: debug OIDC claims"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> $f = "bootstrap\github-oidc.tf"
+PS C:\Users\R I B\terraformcloudproject> (Get-Content $f -Raw).Replace('"Ayet-wachem/terraformcloudproject"', '"Ayet-wachem@153028984/terraformcloudproject@1477099458"') | Set-Content $f -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path $f -Pattern "153028984"
+
+bootstrap\github-oidc.tf:4:  default     =
+"Ayet-wachem@153028984/terraformcloudproject@1477099458"
+
+
+PS C:\Users\R I B\terraformcloudproject> cd bootstrap
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform plan
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> terraform apply
+
+PS C:\Users\R I B\terraformcloudproject\bootstrap> cd ..
+PS C:\Users\R I B\terraformcloudproject> git add bootstrap/github-oidc.tf
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "fix: use immutable repo IDs in OIDC trust policy"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> $f = ".github\workflows\terraform.yml"
+PS C:\Users\R I B\terraformcloudproject> $c = Get-Content $f -Raw
+PS C:\Users\R I B\terraformcloudproject> $c = [regex]::Replace($c, '(?s)      - name: Debug OIDC claims\r?\n.*?role=\$\{\{ vars\.AWS_PLAN_ROLE_ARN \}\}"\r?\n', '')
+PS C:\Users\R I B\terraformcloudproject> Set-Content $f $c -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path $f -Pattern "Debug"
+PS C:\Users\R I B\terraformcloudproject> (Get-Content $f).Count
+138
+PS C:\Users\R I B\terraformcloudproject> git add .
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "ci: remove OIDC debug step"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
+PS C:\Users\R I B\terraformcloudproject> git checkout -b feat/test-prod-envs
+
+PS C:\Users\R I B\terraformcloudproject> cd environments\dev
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd ..\..
+PS C:\Users\R I B\terraformcloudproject> @'
+locals {
+  name_prefix = "${var.project_name}-${var.environment}"
+  common_tags = {
+    Project     = var.project_name
+    Environment = var.environment
+    ManagedBy   = "Terraform"
+    Owner       = var.owner
+  }
+}
+
+provider "aws" {
+  region = var.aws_region
+  default_tags {
+    tags = local.common_tags
+  }
+}
+
+data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+module "network" {
+  source = "../../modules/network"
+
+  name_prefix              = local.name_prefix
+  vpc_cidr                 = var.vpc_cidr
+  azs                      = slice(data.aws_availability_zones.available.names, 0, 2)
+  public_subnet_cidrs      = [cidrsubnet(var.vpc_cidr, 8, 1), cidrsubnet(var.vpc_cidr, 8, 2)]
+  private_app_subnet_cidrs = [cidrsubnet(var.vpc_cidr, 8, 11), cidrsubnet(var.vpc_cidr, 8, 12)]
+  private_db_subnet_cidrs  = [cidrsubnet(var.vpc_cidr, 8, 21), cidrsubnet(var.vpc_cidr, 8, 22)]
+  enable_nat_gateway       = var.enable_nat_gateway
+}
+
+module "security" {
+  source = "../../modules/security"
+
+  name_prefix = local.name_prefix
+  vpc_id      = module.network.vpc_id
+}
+
+module "load_balancer" {
+  source = "../../modules/load-balancer"
+
+  name_prefix           = local.name_prefix
+  vpc_id                = module.network.vpc_id
+  public_subnet_ids     = module.network.public_subnet_ids
+  alb_security_group_id = module.security.alb_security_group_id
+}
+
+module "compute" {
+  source = "../../modules/compute"
+
+  name_prefix            = local.name_prefix
+  private_app_subnet_ids = module.network.private_app_subnet_ids
+  app_security_group_id  = module.security.app_security_group_id
+  instance_profile_name  = module.security.instance_profile_name
+  target_group_arn       = module.load_balancer.target_group_arn
+  instance_type          = var.instance_type
+  min_size               = var.min_size
+  max_size               = var.max_size
+  desired_capacity       = var.min_size
+  tags                   = local.common_tags
+
+  depends_on = [module.network]
+}
+
+module "storage" {
+  source = "../../modules/storage"
+
+  name_prefix   = local.name_prefix
+  force_destroy = var.environment != "prod"
+}
+
+module "database" {
+  source = "../../modules/database"
+
+  name_prefix             = local.name_prefix
+  private_db_subnet_ids   = module.network.private_db_subnet_ids
+  db_security_group_id    = module.security.db_security_group_id
+  instance_class          = var.db_instance_class
+  multi_az                = var.db_multi_az
+  backup_retention_period = var.db_backup_retention_days
+  skip_final_snapshot     = var.db_skip_final_snapshot
+}
+'@ | Set-Content -Path environments\dev\main.tf -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> foreach ($e in "test","prod") {
+  Copy-Item environments\dev\main.tf, environments\dev\outputs.tf, environments\dev\versions.tf, environments\dev\variables.tf, environments\dev\backend.tf, environments\dev\.terraform.lock.hcl, environments\dev\terraform.tfvars.example -Destination "environments\$e\"
+}
+PS C:\Users\R I B\terraformcloudproject> function Edit($path, $old, $new) {
+  (Get-Content $path -Raw).Replace($old, $new) | Set-Content $path -Encoding ascii
+}
+PS C:\Users\R I B\terraformcloudproject> Edit environments\test\backend.tf 'dev/terraform.tfstate' 'test/terraform.tfstate'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\test\variables.tf '"10.20.0.0/16"' '"10.30.0.0/16"'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\test\variables.tf 'default     = 4' 'default     = 3'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\test\terraform.tfvars.example '"dev"' '"test"'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\backend.tf 'dev/terraform.tfstate' 'prod/terraform.tfstate'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\variables.tf '"10.20.0.0/16"' '"10.40.0.0/16"'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\variables.tf '"t3.micro"' '"t3.small"'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\variables.tf 'default     = 4' 'default     = 6'
+PS C:\Users\R I B\terraformcloudproject> Edit environments\prod\terraform.tfvars.example '"dev"' '"prod"'
+PS C:\Users\R I B\terraformcloudproject> function Add-DbVars($env, $multiAz, $retention, $skip, $class) {
+Add-Content -Path "environments\$env\variables.tf" -Encoding ascii -Value @"
+
+variable "db_instance_class" {
+  description = "Classe de l'instance RDS"
+  type        = string
+  default     = "$class"
+}
+
+variable "db_multi_az" {
+  description = "Active le Multi-AZ de la base"
+  type        = bool
+  default     = $multiAz
+}
+
+variable "db_backup_retention_days" {
+  description = "Retention des sauvegardes en jours"
+  type        = number
+  default     = $retention
+}
+
+variable "db_skip_final_snapshot" {
+  description = "Ignore le snapshot final a la destruction"
+  type        = bool
+  default     = $skip
+}
+"@
+}
+PS C:\Users\R I B\terraformcloudproject> Add-DbVars dev  false 1 true  db.t3.micro
+PS C:\Users\R I B\terraformcloudproject> Add-DbVars test false 1 true  db.t3.micro
+PS C:\Users\R I B\terraformcloudproject> Add-DbVars prod true  7 false db.t3.small
+PS C:\Users\R I B\terraformcloudproject> "environment = `"test`"`nowner       = `"ayet`"" | Set-Content environments\test\terraform.tfvars -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> "environment = `"prod`"`nowner       = `"ayet`"" | Set-Content environments\prod\terraform.tfvars -Encoding ascii
+PS C:\Users\R I B\terraformcloudproject> terraform fmt -recursive
+
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem environments\test, environments\prod
+
+
+    Répertoire: C:\Users\R I
+    B\terraformcloudproject\environments\test
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+-a----        2026-11-29     22:53           1462 .terrafor
+                                                  m.lock.hc
+                                                  l
+-a----        2026-11-30     00:33            210 backend.t
+                                                  f
+-a----        2026-11-30     00:32           2557 main.tf
+-a----        2026-11-29     23:49           1157 outputs.t
+                                                  f
+-a----        2026-11-30     00:33             43 terraform
+                                                  .tfvars
+-a----        2026-11-30     00:33             51 terraform
+                                                  .tfvars.e
+                                                  xample
+-a----        2026-11-30     00:33           1698 variables
+                                                  .tf
+-a----        2026-11-29     20:37            150 versions.
+                                                  tf
+
+
+    Répertoire: C:\Users\R I
+    B\terraformcloudproject\environments\prod
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+-a----        2026-11-29     22:53           1462 .terrafor
+                                                  m.lock.hc
+                                                  l
+-a----        2026-11-30     00:33            210 backend.t
+                                                  f
+-a----        2026-11-30     00:32           2557 main.tf
+-a----        2026-11-29     23:49           1157 outputs.t
+                                                  f
+-a----        2026-11-30     00:33             43 terraform
+                                                  .tfvars
+-a----        2026-11-30     00:33             51 terraform
+                                                  .tfvars.e
+                                                  xample
+-a----        2026-11-30     00:33           1700 variables
+                                                  .tf
+-a----        2026-11-29     20:37            150 versions.
+                                                  tf
+
+
+PS C:\Users\R I B\terraformcloudproject> foreach ($e in "dev","test","prod") {
+  Write-Host "== $e"
+  terraform -chdir="environments\$e" init -input=false | Out-Null
+  terraform -chdir="environments\$e" validate
+  terraform -chdir="environments\$e" plan -input=false | Select-String "Plan:"
+}
+== dev
+
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+== test
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+== prod
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+
+
+PS C:\Users\R I B\terraformcloudproject> git add .
+Git touches it
+warning: in the working copy of 'environments/test/variables
+.tf', CRLF will be replaced by LF the next time Git touches
+it
+warning: in the working copy of 'environments/test/versions.
+tf', CRLF will be replaced by LF the next time Git touches i
+t
+PS C:\Users\R I B\terraformcloudproject> git status
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "feat: add test and prod environments"
+
+PS C:\Users\R I B\terraformcloudproject> git push -u origin feat/test-prod-envs
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
+PS C:\Users\R I B\terraformcloudproject> git log --oneline -3
+
+PS C:\Users\R I B\terraformcloudproject> foreach ($e in "dev","test","prod") {
+  Write-Host "== $e"
+  terraform -chdir="environments\$e" init -input=false | Out-Null
+  terraform -chdir="environments\$e" validate
+  terraform -chdir="environments\$e" plan -input=false | Select-String "Plan:"
+}
+== dev
+
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+== test
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+== prod
+
+[1mPlan:[0m [0m47 to add, 0 to change, 0 to destroy.
+
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
+PS C:\Users\R I B\terraformcloudproject> cd environments\dev
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject\environments\dev"
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Start-Transcript -Path "..\..\docs\tests-dev.txt"
+Transcription démarrée, le fichier de sortie est ..\..\docs\tests-dev.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform output
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..10 | ForEach-Object {
+  $r = Invoke-WebRequest -UseBasicParsing "http://$url"
+  [regex]::Match($r.Content, 'Host: [^<]+').Value
+  Start-Sleep 1
+}
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ep = (terraform output -raw db_endpoint).Split(":")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws rds describe-db-instances --db-instance-identifier cloud5-dev-db --query "DBInstances[0].[DBInstanceStatus,PubliclyAccessible,StorageEncrypted,MultiAZ]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Test-NetConnection $ep -Port 3306
+AVERTISSEMENT : TCP connect to (10.20.22.90 : 3306) failed
+AVERTISSEMENT : Ping to 10.20.22.90 failed with status: TimedOut
+
+
+ComputerName           : cloud5-dev-db.c9u260gue7yl.eu-west
+                         -3.rds.amazonaws.com
+RemoteAddress          : 10.20.22.90
+RemotePort             : 3306
+InterfaceAlias         : Wi-Fi
+SourceAddress          : 192.168.1.143
+PingSucceeded          : False
+PingReplyDetails (RTT) : 0 ms
+TcpTestSucceeded       : False
+
+
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws secretsmanager describe-secret --secret-id (terraform output -raw db_secret_arn) --query "[Name,RotationEnabled]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ids = aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].InstanceId" --output text
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $first = ($ids -split "\s+")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 stop-instances --instance-ids $first
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..30 | ForEach-Object {
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "erreur" }
+  Start-Sleep 2
+}
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+Host: ip-10-20-12-57.eu-west-3.compute.internal
+Host: ip-10-20-11-209.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names cloud5-dev-asg --query "AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
+Transcription arrêtée, le fichier de sortie est C:\Users\R I B\terraformcloudproject\docs\tests-dev.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws rds describe-db-instances --query "DBInstances[].DBInstanceIdentifier"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws elbv2 describe-load-balancers --query "LoadBalancers[].LoadBalancerName"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 describe-nat-gateways --filter "Name=state,Values=available" --query "NatGateways[].NatGatewayId"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs
+
+
+    Répertoire : C:\Users\R I B\terraformcloudproject\docs
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+-a----        2026-11-29     21:45         104820 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   214529.p
+                                                  ng
+-a----        2026-11-29     21:47          57307 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   214746.p
+                                                  ng
+-a----        2026-11-29     21:51          88292 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215117.p
+                                                  ng
+-a----        2026-11-29     21:52          72711 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215234.p
+                                                  ng
+-a----        2026-11-29     21:53         116784 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215355.p
+                                                  ng
+-a----        2026-11-29     21:54          47949 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215450.p
+                                                  ng
+-a----        2026-11-29     21:56          37630 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215600.p
+                                                  ng
+-a----        2026-11-29     21:57         114578 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215736.p
+                                                  ng
+-a----        2026-11-29     22:01          93353 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220150.p
+                                                  ng
+-a----        2026-11-29     22:06         119741 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220600.p
+                                                  ng
+-a----        2026-11-29     22:08         115430 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220821.p
+                                                  ng
+-a----        2026-11-29     22:09         175989 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220911.p
+                                                  ng
+-a----        2026-11-29     22:11         296142 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221112.p
+                                                  ng
+-a----        2026-11-29     22:11          23648 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221129.p
+                                                  ng
+-a----        2026-11-29     22:11          11891 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221155.p
+                                                  ng
+-a----        2026-11-29     22:13         292777 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221330.p
+                                                  ng
+-a----        2026-11-29     22:13         175246 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221350.p
+                                                  ng
+-a----        2026-11-29     22:14         141216 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221420.p
+                                                  ng
+-a----        2026-11-29     22:23         157558 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   222309.p
+                                                  ng
+-a----        2026-11-29     22:39         193865 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   223901.p
+                                                  ng
+-a----        2026-11-29     22:39          98361 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   223931.p
+                                                  ng
+-a----        2026-11-29     22:40          81087 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   224005.p
+                                                  ng
+-a----        2026-11-29     22:40         143276 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   224043.p
+                                                  ng
+-a----        2026-11-29     22:41          75244 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   224105.p
+                                                  ng
+-a----        2026-11-29     23:49         116174 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   234930.p
+                                                  ng
+-a----        2026-11-29     23:57          61307 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   235722.p
+                                                  ng
+-a----        2026-11-29     23:58         112582 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   235812.p
+                                                  ng
+-a----        2026-11-30     00:20          48418 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   002027.p
+                                                  ng
+-a----        2026-11-30     00:30         106471 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   003057.p
+                                                  ng
+-a----        2026-11-30     01:11          70964 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   011127.p
+                                                  ng
+-a----        2026-11-30     01:12         182652 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   011203.p
+                                                  ng
+-a----        2026-11-30     01:13         186368 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   011304.p
+                                                  ng
+-a----        2026-11-30     00:53          42925 journal-d
+                                                  ev.txt
+-a----        2026-11-29     22:12            388 plan-dev.
+                                                  txt
+-a----        2026-11-30     01:10           5396 tests-dev
+                                                  .txt
+
+
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\tests-dev.txt -Pattern "AKIA","password","SecretString" -SimpleMatch
+PS C:\Users\R I B\terraformcloudproject> git add docs
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add dev test results and captures"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\tests-dev.txt -Pattern "StoppingInstances","erreur","TcpTestSucceeded","InService" | Select-Object LineNumber, Line
+
+LineNumber Line
+---------- ----
+        54 TcpTestSucceeded       : False
+        65   try { $r = Invoke-WebRequest -UseBasicParsi...
+
+
+PS C:\Users\R I B\terraformcloudproject> Get-Content docs\tests-dev.txt | more
+
+PS C:\Users\R I B\terraformcloudproject> Get-Content docs\tests-dev.txt | more
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject\environments\dev"
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Start-Transcript -Path "..\..\docs\test-panne.txt"
+Transcription démarrée, le fichier de sortie est ..\..\docs\test-panne.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ids = aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].InstanceId" --output text
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $first = ($ids -split "\s+")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 stop-instances --instance-ids $first
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..30 | ForEach-Object {
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "erreur" }
+  Start-Sleep 2
+}
+>> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names cloud5-dev-asg --query "AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
+Transcription arrêtée, le fichier de sortie est C:\Users\R I B\terraformcloudproject\docs\test-panne.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws rds describe-db-instances --query "DBInstances[].DBInstanceIdentifier"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws elbv2 describe-load-balancers --query "LoadBalancers[].LoadBalancerName"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 describe-nat-gateways --filter "Name=state,Values=available" --query "NatGateways[].NatGatewayId"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs
+
+
+    Répertoire : C:\Users\R I B\terraformcloudproject\docs
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+-a----        2026-11-29     21:45         104820 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   214529.p
+                                                  ng
+-a----        2026-11-29     21:47          57307 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   214746.p
+                                                  ng
+-a----        2026-11-29     21:51          88292 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215117.p
+                                                  ng
+-a----        2026-11-29     21:52          72711 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215234.p
+                                                  ng
+-a----        2026-11-29     21:53         116784 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215355.p
+                                                  ng
+-a----        2026-11-29     21:54          47949 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215450.p
+                                                  ng
+-a----        2026-11-29     21:56          37630 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215600.p
+                                                  ng
+-a----        2026-11-29     21:57         114578 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   215736.p
+                                                  ng
+-a----        2026-11-29     22:01          93353 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220150.p
+                                                  ng
+-a----        2026-11-29     22:06         119741 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220600.p
+                                                  ng
+-a----        2026-11-29     22:08         115430 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220821.p
+                                                  ng
+-a----        2026-11-29     22:09         175989 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   220911.p
+                                                  ng
+-a----        2026-11-29     22:11         296142 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221112.p
+                                                  ng
+-a----        2026-11-29     22:11          23648 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221129.p
+                                                  ng
+-a----        2026-11-29     22:11          11891 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221155.p
+                                                  ng
+-a----        2026-11-29     22:13         292777 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221330.p
+                                                  ng
+-a----        2026-11-29     22:13         175246 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221350.p
+                                                  ng
+-a----        2026-11-29     22:14         141216 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   221420.p
+                                                  ng
+-a----        2026-11-29     22:23         157558 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   222309.p
+                                                  ng
+-a----        2026-11-29     22:39         193865 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   223901.p
+                                                  ng
+-a----        2026-11-29     22:39          98361 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   223931.p
+                                                  ng
+-a----        2026-11-29     22:40          81087 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   224005.p
+                                                  ng
+-a----        2026-11-29     22:40         143276 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   224043.p
+                                                  ng
+-a----        2026-11-29     22:41          75244 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   224105.p
+                                                  ng
+-a----        2026-11-29     23:49         116174 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   234930.p
+                                                  ng
+-a----        2026-11-29     23:57          61307 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   235722.p
+                                                  ng
+-a----        2026-11-29     23:58         112582 Capture
+                                                  d’écran 2
+                                                  026-11-29
+                                                   235812.p
+                                                  ng
+-a----        2026-11-30     00:20          48418 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   002027.p
+                                                  ng
+-a----        2026-11-30     00:30         106471 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   003057.p
+                                                  ng
+-a----        2026-11-30     01:11          70964 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   011127.p
+                                                  ng
+-a----        2026-11-30     01:12         182652 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   011203.p
+                                                  ng
+-a----        2026-11-30     01:13         186368 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   011304.p
+                                                  ng
+-a----        2026-11-30     01:23         163265 Capture
+                                                  d’écran 2
+                                                  026-11-30
+                                                   012346.p
+                                                  ng
+-a----        2026-11-30     01:22          59142 journal-d
+                                                  ev.txt
+-a----        2026-11-29     22:12            388 plan-dev.
+                                                  txt
+-a----        2026-11-30     01:26          11469 test-pann
+                                                  e.txt
+-a----        2026-11-30     01:10           5396 tests-dev
+                                                  .txt
+
+
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\tests-dev.txt -Pattern "AKIA","password","SecretString" -SimpleMatch
+PS C:\Users\R I B\terraformcloudproject> git add docs
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add dev test results and captures"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\tests-dev.txt -Pattern "StoppingInstances","erreur","TcpTestSucceeded","InService" | Select-Object LineNumber, Line
+
+LineNumber Line
+---------- ----
+        54 TcpTestSucceeded       : False
+        65   try { $r = Invoke-WebRequest -UseBasicParsi...
+
+
+PS C:\Users\R I B\terraformcloudproject> Get-Content docs\tests-dev.txt | more
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject\environments\dev"
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Start-Transcript -Path "..\..\docs\test-panne.txt"
+Transcription démarrée, le fichier de sortie est ..\..\docs\test-panne.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ids = aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].InstanceId" --output text
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $first = ($ids -split "\s+")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 stop-instances --instance-ids $first
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..30 | ForEach-Object {
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "erreur" }
+  Start-Sleep 2
+}
+>> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names cloud5-dev-asg --query "AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]" --output table
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
+Transcription arrêtée, le fichier de sortie est C:\Users\R I B\terraformcloudproject\docs\test-panne.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
+PS C:\Users\R I B\terraformcloudproject> git checkout -b docs/documentation
+
+PS C:\Users\R I B\terraformcloudproject> New-Item -ItemType Directory -Force docs | Out-Null
+PS C:\Users\R I B\terraformcloudproject> @'
+# Module network
+
+Crée le réseau : VPC, 2 AZ, 6 sous-réseaux (2 publics, 2 privés app, 2 privés DB), Internet Gateway, NAT Gateway (unique, pour limiter le coût) et tables de routage. Les sous-réseaux DB n'ont **aucune route vers Internet**.
+
+## Variables
+| Nom | Type | Défaut | Description |
+|---|---|---|---|
+| name_prefix | string | - | Préfixe des ressources (`<projet>-<env>`) |
+| vpc_cidr | string | - | CIDR du VPC (validé) |
+| azs | list(string) | - | Zones de disponibilité (2 minimum) |
+| public_subnet_cidrs | list(string) | - | CIDR des sous-réseaux publics |
+| private_app_subnet_cidrs | list(string) | - | CIDR des sous-réseaux applicatifs |
+| private_db_subnet_cidrs | list(string) | - | CIDR des sous-réseaux base de données |
+| enable_nat_gateway | bool | true | Crée la NAT Gateway |
+
+## Sorties
+`vpc_id`, `public_subnet_ids`, `private_app_subnet_ids`, `private_db_subnet_ids`
+
+## Exemple
+```hcl
+module "network" {
+  source                   = "../../modules/network"
+  name_prefix              = "cloud5-dev"
+  vpc_cidr                 = "10.20.0.0/16"
+  azs                      = ["eu-west-3a", "eu-west-3b"]
+  public_subnet_cidrs      = ["10.20.0.0/24", "10.20.1.0/24"]
+  private_app_subnet_cidrs = ["10.20.10.0/24", "10.20.11.0/24"]
+  private_db_subnet_cidrs  = ["10.20.20.0/24", "10.20.21.0/24"]
+}
+```
+'@ | Set-Content -Encoding utf8 modules\network\README.md
+PS C:\Users\R I B\terraformcloudproject> @'
+# Module security
+
+Crée la chaîne de Security Groups et le rôle IAM des instances.
+
+Internet -> **ALB** (80/443) -> **App** (80 depuis le SG de l'ALB uniquement) -> **DB** (3306 depuis le SG App uniquement, sans règle sortante).
+
+Le rôle IAM porte `AmazonSSMManagedInstanceCore` : accès aux instances via SSM Session Manager, **sans SSH ni port 22**.
+
+## Variables
+| Nom | Type | Défaut | Description |
+|---|---|---|---|
+| name_prefix | string | - | Préfixe des ressources |
+| vpc_id | string | - | VPC cible |
+| db_port | number | 3306 | Port de la base |
+
+## Sorties
+`alb_security_group_id`, `app_security_group_id`, `db_security_group_id`, `instance_profile_name`
+'@ | Set-Content -Encoding utf8 modules\security\README.md
+PS C:\Users\R I B\terraformcloudproject> @'
+# Module load-balancer
+
+Application Load Balancer public (sous-réseaux publics), target group avec health check et listener HTTP 80.
+
+Limite connue : pas de HTTPS (il faudrait un certificat ACM et un nom de domaine).
+
+## Variables
+| Nom | Type | Défaut | Description |
+|---|---|---|---|
+| name_prefix | string | - | Préfixe des ressources |
+| vpc_id | string | - | VPC cible |
+| public_subnet_ids | list(string) | - | Sous-réseaux de l'ALB |
+| alb_security_group_id | string | - | SG de l'ALB |
+| health_check_path | string | "/" | Chemin du health check |
+
+## Sorties
+`alb_dns_name`, `target_group_arn`
+'@ | Set-Content -Encoding utf8 modules\load-balancer\README.md
+PS C:\Users\R I B\terraformcloudproject> @'
+# Module compute
+
+Launch Template (Amazon Linux 2023 via paramètre SSM, nginx installé par user_data, IMDSv2, disque gp3 chiffré) et Auto Scaling Group réparti sur les sous-réseaux privés. Health check de type ELB et scaling par suivi de cible (CPU à 50 %).
+
+## Variables
+| Nom | Type | Défaut | Description |
+|---|---|---|---|
+| name_prefix | string | - | Préfixe des ressources |
+| private_app_subnet_ids | list(string) | - | Sous-réseaux des instances |
+| app_security_group_id | string | - | SG des instances |
+| instance_profile_name | string | - | Profil IAM (SSM) |
+| target_group_arn | string | - | Target group de l'ALB |
+| instance_type | string | t3.micro | Type d'instance |
+| min_size / max_size / desired_capacity | number | 2 / 4 / 2 | Taille de l'ASG |
+| tags | map(string) | {} | Tags supplémentaires |
+
+## Sorties
+`asg_name`, `launch_template_id`
+'@ | Set-Content -Encoding utf8 modules\compute\README.md
+PS C:\Users\R I B\terraformcloudproject> @'
+# Module database
+
+RDS MySQL 8.4 dans les sous-réseaux privés DB : non public, stockage chiffré, mot de passe administrateur géré par **AWS Secrets Manager** (jamais dans le code ni dans le state en clair).
+
+## Variables
+| Nom | Type | Défaut | Description |
+|---|---|---|---|
+| name_prefix | string | - | Préfixe des ressources |
+| private_db_subnet_ids | list(string) | - | Sous-réseaux DB |
+| db_security_group_id | string | - | SG de la base |
+| engine_version | string | "8.4" | Version MySQL |
+| parameter_group_family | string | "mysql8.4" | Famille de paramètres |
+| instance_class | string | db.t3.micro | Classe d'instance |
+| allocated_storage | number | 20 | Stockage (Go) |
+| db_name / db_username | string | appdb / dbadmin | Base et utilisateur admin |
+| multi_az | bool | false | Haute disponibilité |
+| backup_retention_period | number | 1 | Jours de sauvegarde |
+| skip_final_snapshot | bool | true | Pas de snapshot final (dev) |
+| deletion_protection | bool | false | Protection contre la suppression |
+
+## Sorties
+`db_endpoint`, `db_port`, `master_secret_arn`
+'@ | Set-Content -Encoding utf8 modules\database\README.md
+PS C:\Users\R I B\terraformcloudproject> @'
+# Module storage
+
+Bucket S3 d'assets : versioning, chiffrement SSE AES256, blocage de tout accès public, règle de cycle de vie.
+
+## Variables
+| Nom | Type | Défaut | Description |
+|---|---|---|---|
+| name_prefix | string | - | Préfixe du bucket |
+| force_destroy | bool | false | Autorise la suppression d'un bucket non vide |
+
+## Sortie
+`bucket_name`
+'@ | Set-Content -Encoding utf8 modules\storage\README.md
+PS C:\Users\R I B\terraformcloudproject> ## Prérequis
+PS C:\Users\R I B\terraformcloudproject> - Terraform >= 1.10, AWS CLI v2, Git
+Au caractère Ligne:1 : 2
++ - Terraform >= 1.10, AWS CLI v2, Git
++  ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:1 : 3
++ - Terraform >= 1.10, AWS CLI v2, Git
++   ~~~~~~~~~
+Jeton inattendu « Terraform » dans l’expression ou l’instruction.
+Au caractère Ligne:1 : 2
++ - Terraform >= 1.10, AWS CLI v2, Git
++  ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:1 : 3
++ - Terraform >= 1.10, AWS CLI v2, Git
++   ~~~~~~~~~
+Jeton inattendu «Terraform» dans l’expression ou
+l’instruction.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : MissingExpressionAfterOperat
+   or
+
+PS C:\Users\R I B\terraformcloudproject> - Un compte AWS et un utilisateur IAM pour le bootstrap local (`aws configure`)
+- Vérification : `aws sts get-caller-identity`
+Au caractère Ligne:1 : 2
++ - Un compte AWS et un utilisateur IAM pour le bootstrap local (`aws c ...
++  ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:1 : 3
++ - Un compte AWS et un utilisateur IAM pour le bootstrap local (`aws c ...
++   ~~
+Jeton inattendu « Un » dans l’expression ou l’instruction.
+
+Au caractère Ligne:1 : 80
++ ... e AWS et un utilisateur IAM pour le bootstrap local (`aws configure`)
++                                                                          ~
+Parenthèse fermante « ) » manquante dans l’expression.
+Au caractère Ligne:1 : 2
++ - Un compte AWS et un utilisateur IAM pour le bootstrap
+local (`aws c ...
++  ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:1 : 3
++ - Un compte AWS et un utilisateur IAM pour le bootstrap
+local (`aws c ...
++   ~~
+Jeton inattendu « Un » dans l’expression ou l’instruction.
+
+Au caractère Ligne:1 : 80
++ ... e AWS et un utilisateur IAM pour le bootstrap local
+(`aws configure`)
++
+                ~
+Parenthèse fermante « ) » manquante dans l’expression.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : MissingExpressionAfterOperat
+   or
+
+PS C:\Users\R I B\terraformcloudproject> ## Authentification
+PS C:\Users\R I B\terraformcloudproject> - **En local** : profil AWS CLI (`aws configure`). Les clés ne sont jamais committées.
+- **En CI** : OIDC GitHub -> rôles `cloud5-github-plan` (lecture seule) et `cloud5-github-apply`. Les ARN sont dans les variables GitHub `AWS_PLAN_ROLE_ARN` et `AWS_APPLY_ROLE_ARN`.
+Au caractère Ligne:1 : 2
++ - **En local** : profil AWS CLI (`aws configure`). Les clés ne sont j ...
++  ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:1 : 4
++ - **En local** : profil AWS CLI (`aws configure`). Les clés ne sont j ...
++    ~
+Vous devez indiquer une expression de valeur après l’opérateur « * ».
+
+Au caractère Ligne:1 : 5
++ - **En local** : profil AWS CLI (`aws configure`). Les clés ne sont j ...
++     ~
+Vous devez indiquer une expression de valeur après l’opérateur « * ».
+
+Au caractère Ligne:1 : 5
++ - **En local** : profil AWS CLI (`aws configure`). Les clés ne sont j ...
++     ~~
+Jeton inattendu « En » dans l’expression ou l’instruction.
+
+Au caractère Ligne:1 : 87
++ ... profil AWS CLI (`aws configure`). Les clés ne sont jamais committées.
++                                                                          ~
+Parenthèse fermante « ) » manquante dans l’expression.
+Au caractère Ligne:1 : 2
++ - **En local** : profil AWS CLI (`aws configure`). Les
+clés ne sont j ...
++  ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:1 : 4
++ - **En local** : profil AWS CLI (`aws configure`). Les
+clés ne sont j ...
++    ~
+Vous devez indiquer une expression de valeur après
+l’opérateur «*».
+
+Au caractère Ligne:1 : 5
++ - **En local** : profil AWS CLI (`aws configure`). Les
+clés ne sont j ...
++     ~
+Vous devez indiquer une expression de valeur après
+l’opérateur «*».
+
+Au caractère Ligne:1 : 5
++ - **En local** : profil AWS CLI (`aws configure`). Les
+clés ne sont j ...
++     ~~
+Jeton inattendu « En » dans l’expression ou l’instruction.
+
+Au caractère Ligne:1 : 87
++ ... profil AWS CLI (`aws configure`). Les clés ne sont
+jamais committées.
++
+                ~
+Parenthèse fermante « ) » manquante dans l’expression.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : MissingExpressionAfterOperat
+   or
+
+PS C:\Users\R I B\terraformcloudproject> ## Utilisation locale (exemple : dev)
+PS C:\Users\R I B\terraformcloudproject> ```powershell
+`powershell : Le terme «`powershell» n'est pas reconnu comme nom d'applet de commande, fonction, fichier de script ou 
+programme exécutable. Vérifiez l'orthographe du nom, ou si un chemin d'accès existe, vérifiez que le chemin d'accès est 
+correct et réessayez.
+Au caractère Ligne:1 : 1
++ ```powershell
++ ~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (`powershell:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+`powershell : Le terme «`powershell» n'est pas reconnu
+comme nom d'applet de commande, fonction, fichier de
+script ou programme exécutable. Vérifiez l'orthographe du
+nom, ou si un chemin d'accès existe, vérifiez que le
+chemin d'accès est correct et réessayez.
+Au caractère Ligne:1 : 1
++ ```powershell
++ ~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (`powershell
+   :String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\R I B\terraformcloudproject> cd environments\dev
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Copy-Item terraform.tfvars.example terraform.tfvars   # puis adapter (fichier ignoré par Git)
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform fmt -recursive
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform validate
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform plan -out tfplan
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform apply tfplan
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform output
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy      # IMPORTANT après chaque test (NAT + ALB + RDS facturés à l'heure)
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> ```
+`` : Le terme «``» n'est pas reconnu comme nom d'applet de commande, fonction, fichier de script ou programme 
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin d'accès existe, vérifiez que le chemin d'accès est correct 
+et réessayez.
+Au caractère Ligne:1 : 1
++ ```
++ ~~~
+    + CategoryInfo          : ObjectNotFound: (``:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+`` : Le terme «``» n'est pas reconnu comme nom d'applet de
+commande, fonction, fichier de script ou programme
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin
+d'accès existe, vérifiez que le chemin d'accès est correct
+et réessayez.
+Au caractère Ligne:1 : 1
++ ```
++ ~~~
+    + CategoryInfo          : ObjectNotFound: (``:String)
+   [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Le state est distant (S3, clé séparée par environnement, verrouillage par `use_lockfile`, sans DynamoDB).
+Au caractère Ligne:1 : 25
++ Le state est distant (S3, clé séparée par environnement, verrouillage ...
++                         ~
+Argument manquant dans la liste de paramètres.
+Au caractère Ligne:1 : 25
++ Le state est distant (S3, clé séparée par environnement,
+verrouillage ...
++                         ~
+Argument manquant dans la liste de paramètres.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : MissingArgument
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> ## Modules
+PS C:\Users\R I B\terraformcloudproject\environments\dev> | Module | Rôle |
+|---|---|
+| network | VPC, sous-réseaux publics / privés app / privés DB, IGW, NAT |
+| security | Security Groups chaînés, rôle IAM SSM |
+| load-balancer | ALB, target group, listener HTTP |
+| compute | Launch Template, ASG (min 2, max 4), scaling CPU |
+| database | RDS MySQL 8.4 privé, chiffré, secret géré |
+| storage | Bucket S3 versionné, chiffré, privé |
+
+Au caractère Ligne:1 : 1
++ | Module | Rôle |
++ ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:1 : 18
++ | Module | Rôle |
++                  ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:2 : 5
++ |---|---|
++     ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 2
++ |---|---|
++  ~~~
+Les expressions ne sont autorisées que comme premier élément d’un pipeline.
+
+Au caractère Ligne:2 : 9
++ |---|---|
++         ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 6
++ |---|---|
++      ~~~
+Les expressions ne sont autorisées que comme premier élément d’un pipeline.
+
+Au caractère Ligne:2 : 10
++ |---|---|
++          ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:3 : 16
++ | network | VPC, sous-réseaux publics / privés app / privés DB, IGW,  ...
++                ~
+Argument manquant dans la liste de paramètres.
+
+Au caractère Ligne:3 : 75
++ ... work | VPC, sous-réseaux publics / privés app / privés DB, IGW, NAT |
++                                                                          ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:4 : 53
++ | security | Security Groups chaînés, rôle IAM SSM |
++                                                     ~
+Un élément de canal vide n’est pas autorisé.
+
+Les erreurs d’analyse n’ont pas toutes été signalées. Corrigez les erreurs signalées, puis recommencez.
+Au caractère Ligne:1 : 1
++ | Module | Rôle |
++ ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:1 : 18
++ | Module | Rôle |
++                  ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:2 : 5
++ |---|---|
++     ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 2
++ |---|---|
++  ~~~
+Les expressions ne sont autorisées que comme premier
+élément d’un pipeline.
+
+Au caractère Ligne:2 : 9
++ |---|---|
++         ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 6
++ |---|---|
++      ~~~
+Les expressions ne sont autorisées que comme premier
+élément d’un pipeline.
+
+Au caractère Ligne:2 : 10
++ |---|---|
++          ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:3 : 16
++ | network | VPC, sous-réseaux publics / privés app /
+privés DB, IGW,  ...
++                ~
+Argument manquant dans la liste de paramètres.
+
+Au caractère Ligne:3 : 75
++ ... work | VPC, sous-réseaux publics / privés app /
+privés DB, IGW, NAT |
++
+                ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:4 : 53
++ | security | Security Groups chaînés, rôle IAM SSM |
++                                                     ~
+Un élément de canal vide n’est pas autorisé.
+
+Les erreurs d’analyse n’ont pas toutes été signalées.
+Corrigez les erreurs signalées, puis recommencez.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : EmptyPipeElement
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Variables et sorties : voir le README de chaque module.
+Variables : Le terme «Variables» n'est pas reconnu comme nom d'applet de commande, fonction, fichier de script ou 
+programme exécutable. Vérifiez l'orthographe du nom, ou si un chemin d'accès existe, vérifiez que le chemin d'accès est 
+correct et réessayez.
+Au caractère Ligne:1 : 1
++ Variables et sorties : voir le README de chaque module.
++ ~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (Variables:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+Variables : Le terme «Variables» n'est pas reconnu comme
+nom d'applet de commande, fonction, fichier de script ou
+programme exécutable. Vérifiez l'orthographe du nom, ou si
+un chemin d'accès existe, vérifiez que le chemin d'accès
+est correct et réessayez.
+Au caractère Ligne:1 : 1
++ Variables et sorties : voir le README de chaque module.
++ ~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (Variables:S
+   tring) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> ## Variables d'environnement (principales)
+PS C:\Users\R I B\terraformcloudproject\environments\dev> | Variable | dev | test | prod |
+|---|---|---|---|
+| instance_type | t3.micro | à adapter | à adapter |
+| db_multi_az | false | à adapter | recommandé true |
+| db_skip_final_snapshot | true | à adapter | false |
+
+Au caractère Ligne:1 : 1
++ | Variable | dev | test | prod |
++ ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:1 : 33
++ | Variable | dev | test | prod |
++                                 ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:2 : 5
++ |---|---|---|---|
++     ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 2
++ |---|---|---|---|
++  ~~~
+Les expressions ne sont autorisées que comme premier élément d’un pipeline.
+
+Au caractère Ligne:2 : 9
++ |---|---|---|---|
++         ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 6
++ |---|---|---|---|
++      ~~~
+Les expressions ne sont autorisées que comme premier élément d’un pipeline.
+
+Au caractère Ligne:2 : 13
++ |---|---|---|---|
++             ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 10
++ |---|---|---|---|
++          ~~~
+Les expressions ne sont autorisées que comme premier élément d’un pipeline.
+
+Au caractère Ligne:2 : 17
++ |---|---|---|---|
++                 ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 14
++ |---|---|---|---|
++              ~~~
+Les expressions ne sont autorisées que comme premier élément d’un pipeline.
+
+Les erreurs d’analyse n’ont pas toutes été signalées. Corrigez les erreurs signalées, puis recommencez.
+Au caractère Ligne:1 : 1
++ | Variable | dev | test | prod |
++ ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:1 : 33
++ | Variable | dev | test | prod |
++                                 ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:2 : 5
++ |---|---|---|---|
++     ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 2
++ |---|---|---|---|
++  ~~~
+Les expressions ne sont autorisées que comme premier
+élément d’un pipeline.
+
+Au caractère Ligne:2 : 9
++ |---|---|---|---|
++         ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 6
++ |---|---|---|---|
++      ~~~
+Les expressions ne sont autorisées que comme premier
+élément d’un pipeline.
+
+Au caractère Ligne:2 : 13
++ |---|---|---|---|
++             ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 10
++ |---|---|---|---|
++          ~~~
+Les expressions ne sont autorisées que comme premier
+élément d’un pipeline.
+
+Au caractère Ligne:2 : 17
++ |---|---|---|---|
++                 ~
+Expression manquante après l’opérateur unaire « - ».
+
+Au caractère Ligne:2 : 14
++ |---|---|---|---|
++              ~~~
+Les expressions ne sont autorisées que comme premier
+élément d’un pipeline.
+
+Les erreurs d’analyse n’ont pas toutes été signalées.
+Corrigez les erreurs signalées, puis recommencez.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : EmptyPipeElement
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Sorties : `vpc_id`, `alb_dns_name`, `asg_name`, `assets_bucket_name`, `db_endpoint`, `db_secret_arn`, ids de sous-réseaux.
+Sorties : Le terme «Sorties» n'est pas reconnu comme nom d'applet de commande, fonction, fichier de script ou programme 
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin d'accès existe, vérifiez que le chemin d'accès est correct 
+et réessayez.
+Au caractère Ligne:1 : 1
++ Sorties : `vpc_id`, `alb_dns_name`, `asg_name`, `assets_bucket_name`, ...
++ ~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (Sorties:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+Sorties : Le terme «Sorties» n'est pas reconnu comme nom
+d'applet de commande, fonction, fichier de script ou
+programme exécutable. Vérifiez l'orthographe du nom, ou si
+un chemin d'accès existe, vérifiez que le chemin d'accès
+est correct et réessayez.
+Au caractère Ligne:1 : 1
++ Sorties : `vpc_id`, `alb_dns_name`, `asg_name`,
+`assets_bucket_name`, ...
++ ~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (Sorties:Str
+   ing) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> ## Procédure CI/CD
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1. Créer une branche et modifier `modules/**` ou `environments/**`.
+Au caractère Ligne:1 : 4
++ 1. Créer une branche et modifier `modules/**` ou `environments/**`.
++    ~~~~~
+Jeton inattendu « Créer » dans l’expression ou l’instruction.
+Au caractère Ligne:1 : 4
++ 1. Créer une branche et modifier `modules/**` ou
+`environments/**`.
++    ~~~~~
+Jeton inattendu «Créer» dans l’expression ou l’instruction.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : UnexpectedToken
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 2. Ouvrir une Pull Request : le workflow lance `fmt -check`, `validate` (3 environnements) puis `plan` (commenté dans la PR).
+Au caractère Ligne:1 : 4
++ 2. Ouvrir une Pull Request : le workflow lance `fmt -check`, `validat ...
++    ~~~~~~
+Jeton inattendu « Ouvrir » dans l’expression ou l’instruction.
+
+Au caractère Ligne:1 : 60
++ 2. Ouvrir une Pull Request : le workflow lance `fmt -check`, `validat ...
++                                                            ~
+Argument manquant dans la liste de paramètres.
+
+Au caractère Ligne:1 : 76
++ ...  le workflow lance `fmt -check`, `validate` (3 environnements) puis ` ...
++                                                    ~~~~~~~~~~~~~~
+Jeton inattendu « environnements » dans l’expression ou l’instruction.
+
+Au caractère Ligne:1 : 75
++ ...  Pull Request : le workflow lance `fmt -check`, `validate` (3 environ ...
++                                                                  ~
+Parenthèse fermante « ) » manquante dans l’expression.
+
+Au caractère Ligne:1 : 90
++ ... le workflow lance `fmt -check`, `validate` (3 environnements) puis `p ...
++                                                                 ~
+Jeton inattendu « ) » dans l’expression ou l’instruction.
+Au caractère Ligne:1 : 4
++ 2. Ouvrir une Pull Request : le workflow lance `fmt
+-check`, `validat ...
++    ~~~~~~
+Jeton inattendu «Ouvrir» dans l’expression ou
+l’instruction.
+
+Au caractère Ligne:1 : 60
++ 2. Ouvrir une Pull Request : le workflow lance `fmt
+-check`, `validat ...
++
+  ~
+Argument manquant dans la liste de paramètres.
+
+Au caractère Ligne:1 : 76
++ ...  le workflow lance `fmt -check`, `validate` (3
+environnements) puis ` ...
++
+~~~~~~~~~~~~~~
+Jeton inattendu «environnements» dans l’expression ou
+l’instruction.
+
+Au caractère Ligne:1 : 75
++ ...  Pull Request : le workflow lance `fmt -check`,
+`validate` (3 environ ...
++
+        ~
+Parenthèse fermante « ) » manquante dans l’expression.
+
+Au caractère Ligne:1 : 90
++ ... le workflow lance `fmt -check`, `validate` (3
+environnements) puis `p ...
++
+       ~
+Jeton inattendu « ) » dans l’expression ou l’instruction.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : UnexpectedToken
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 3. Relire le plan, faire valider, fusionner dans `main`.
+Au caractère Ligne:1 : 4
++ 3. Relire le plan, faire valider, fusionner dans `main`.
++    ~~~~~~
+Jeton inattendu « Relire » dans l’expression ou l’instruction.
+Au caractère Ligne:1 : 4
++ 3. Relire le plan, faire valider, fusionner dans `main`.
++    ~~~~~~
+Jeton inattendu «Relire» dans l’expression ou
+l’instruction.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : UnexpectedToken
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 4. Déploiement : Actions > Terraform > *Run workflow* sur `main`, choisir l'environnement. L'apply passe par l'environnement GitHub (validation manuelle requise pour test et prod).
+
+## Coûts et limites
+- Environnement dev allumé en continu : environ 0,14 USD/heure (voir [docs/couts.md](docs/couts.md)). Toujours `destroy` après les tests.
+- Pas de HTTPS (certificat ACM et domaine nécessaires).
+- Une seule NAT Gateway (économie, mais point de défaillance unique).
+- Prod : jamais déployée dans le cadre du projet (plan uniquement).
+
+## Dépannage
+| Symptôme | Cause / solution |
+|---|---|
+| `AccessDenied` à l'init ou au plan | Mauvais profil AWS : `aws sts get-caller-identity` |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | Le `sub` OIDC ne correspond pas au repo : vérifier `github_repo` dans `bootstrap/github-oidc.tf` |
+| Création de l'ASG en échec au premier apply | Propagation du service-linked role : attendre 1 à 2 min et relancer l'apply |
+| Cibles `unhealthy` au début | nginx s'installe : attendre quelques minutes |
+| Workflow non déclenché | Le filtre `paths` ignore les changements hors `modules/`, `environments/`, `.github/workflows/` |
+'@ | Set-Content -Encoding utf8 README.md
+Au caractère Ligne:1 : 4
++ 4. Déploiement : Actions > Terraform > *Run workflow* sur `main`, cho ...
++    ~~~~~~~~~~~
+Jeton inattendu « Déploiement » dans l’expression ou l’instruction.
+
+Au caractère Ligne:1 : 38
++ 4. Déploiement : Actions > Terraform > *Run workflow* sur `main`, cho ...
++                                      ~~~~~~
+Le flux de sortie de cette commande est toujours redirigé.
+
+Au caractère Ligne:12 : 92
++ ... nit ou au plan | Mauvais profil AWS : `aws sts get-caller-identity` |
++                                                                          ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:13 : 161
++ ... as au repo : vérifier `github_repo` dans `bootstrap/github-oidc.tf` |
++                                                                          ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:14 : 126
++ ... ion du service-linked role : attendre 1 à 2 min et relancer l'apply |
++                                                                          ~
+Un élément de canal vide n’est pas autorisé.
+Au caractère Ligne:1 : 4
++ 4. Déploiement : Actions > Terraform > *Run workflow*
+sur `main`, cho ...
++    ~~~~~~~~~~~
+Jeton inattendu «Déploiement» dans l’expression ou
+l’instruction.
+
+Au caractère Ligne:1 : 38
++ 4. Déploiement : Actions > Terraform > *Run workflow*
+sur `main`, cho ...
++                                      ~~~~~~
+Le flux de sortie de cette commande est toujours redirigé.
+
+Au caractère Ligne:12 : 92
++ ... nit ou au plan | Mauvais profil AWS : `aws sts
+get-caller-identity` |
++
+                ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:13 : 161
++ ... as au repo : vérifier `github_repo` dans
+`bootstrap/github-oidc.tf` |
++
+                ~
+Un élément de canal vide n’est pas autorisé.
+
+Au caractère Ligne:14 : 126
++ ... ion du service-linked role : attendre 1 à 2 min et
+relancer l'apply |
++
+                ~
+Un élément de canal vide n’est pas autorisé.
+    + CategoryInfo          : ParserError: (:) [], ParentC
+   ontainsErrorRecordException
+    + FullyQualifiedErrorId : UnexpectedToken
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> @'
+# Sécurité
+
+## Principes appliqués
+| Domaine | Mesure |
+|---|---|
+| Secrets | Aucun secret dans Git. Mot de passe RDS géré par Secrets Manager. `terraform.tfvars` et `*.tfstate` ignorés par Git. |
+| Authentification CI | OIDC GitHub : pas de clé AWS stockée. Rôle `plan` en lecture seule, rôle `apply` limité aux environnements GitHub. |
+| Réseau | 3 couches (public / app / DB). Instances et base en sous-réseaux privés. Sous-réseaux DB sans route Internet. |
+| Security Groups | Chaîne ALB -> App -> DB. Chaque SG n'accepte que le SG précédent. Aucune règle sortante sur la DB. |
+| Accès aux instances | SSM Session Manager, aucun port 22 ouvert. |
+| Instances | IMDSv2 obligatoire, volumes gp3 chiffrés. |
+| Base de données | `publicly_accessible = false`, `storage_encrypted = true`. |
+| S3 | Versioning, chiffrement AES256, public access block total. |
+| State | Bucket S3 versionné, chiffré, privé. Verrouillage par lockfile. |
+| Pipeline | Apply uniquement en `workflow_dispatch` depuis `main`, via environnement GitHub (approbation sur test/prod). |
+
+## Limites connues
+- HTTP uniquement sur l'ALB (pas de HTTPS).
+- Le rôle `apply` a `AdministratorAccess` : à restreindre (moindre privilège) en production réelle.
+- Une seule NAT Gateway.
+
+## Nettoyage à faire
+- Supprimer l'ancien utilisateur IAM et sa clé d'accès.
+- Supprimer les buckets de state inutilisés.
+- Ne jamais lancer `get-secret-value` pendant l'enregistrement d'un journal (`Start-Transcript`).
+'@ | Set-Content -Encoding utf8 docs\securite.md
+Set-Content : Impossible de trouver une partie du chemin d'accès 'C:\Users\R I 
+B\terraformcloudproject\environments\dev\docs\securite.md'.
+Au caractère Ligne:27 : 6
++ '@ | Set-Content -Encoding utf8 docs\securite.md
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\R I B\...ocs\securite.md:String) [Set-Content], 
+DirectoryNotFoundException
+    + FullyQualifiedErrorId : GetContentWriterDirectoryNotFoundError,Microsoft.PowerShell.Commands.SetContentCommand
+Set-Content : Impossible de trouver une partie du chemin
+d'accès 'C:\Users\R I
+B\terraformcloudproject\environments\dev\docs\securite.md'.
+Au caractère Ligne:27 : 6
++ '@ | Set-Content -Encoding utf8 docs\securite.md
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\R
+   I B\...ocs\securite.md:String) [Set-Content], Director
+  yNotFoundException
+    + FullyQualifiedErrorId : GetContentWriterDirectoryNot
+   FoundError,Microsoft.PowerShell.Commands.SetContentCom
+  mand
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> @'
+# Tests
+
+Preuves : voir `docs\journal-dev.txt`, `docs\tests-dev.txt` et les captures dans `docs\`.
+
+| # | Test | Résultat attendu | Résultat obtenu | Preuve |
+|---|---|---|---|---|
+| 1 | `terraform fmt -check` / `validate` | OK sur dev, test, prod | OK (CI verte) | Checks de la PR |
+| 2 | `terraform plan` dev | Ressources à créer sans erreur | 47 ressources | Journal dev |
+| 3 | `terraform apply` dev | Déploiement complet | OK (run #6) | Capture GitHub Actions |
+| 4 | Accès HTTP via l'ALB | Page nginx | À COMPLÉTER | À COMPLÉTER |
+| 5 | Target group | Cibles `healthy` | OK après installation de nginx | Capture Cibles |
+| 6 | Test de panne (arrêt d'une instance) | L'ASG recrée une instance, service maintenu | À COMPLÉTER | `docs\tests-dev.txt` |
+| 7 | Base inaccessible depuis Internet | `Test-NetConnection` : False | False | Journal |
+| 8 | State distant | Fichier présent dans S3 par environnement | OK | Capture S3 |
+| 9 | Pipeline : PR | Plan commenté dans la PR | OK | Capture PR |
+| 10 | Pipeline : apply manuel | Déploiement depuis `main` uniquement | OK | Run #6 |
+| 11 | `terraform destroy` | Toutes les ressources supprimées | OK (state vide) | Journal destroy |
+| 12 | Plan test / prod | Plan sans erreur (pas de déploiement) | OK (CI) | Checks de la PR |
+
+Les lignes "À COMPLÉTER" doivent être renseignées avec des preuves réelles avant le rendu.
+'@ | Set-Content -Encoding utf8 docs\tests.md
+Set-Content : Impossible de trouver une partie du chemin d'accès 'C:\Users\R I 
+B\terraformcloudproject\environments\dev\docs\tests.md'.
+Au caractère Ligne:22 : 6
++ '@ | Set-Content -Encoding utf8 docs\tests.md
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\R I B\...v\docs\tests.md:String) [Set-Content], 
+DirectoryNotFoundException
+    + FullyQualifiedErrorId : GetContentWriterDirectoryNotFoundError,Microsoft.PowerShell.Commands.SetContentCommand
+Set-Content : Impossible de trouver une partie du chemin
+d'accès 'C:\Users\R I
+B\terraformcloudproject\environments\dev\docs\tests.md'.
+Au caractère Ligne:22 : 6
++ '@ | Set-Content -Encoding utf8 docs\tests.md
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\R
+   I B\...v\docs\tests.md:String) [Set-Content], Director
+  yNotFoundException
+    + FullyQualifiedErrorId : GetContentWriterDirectoryNot
+   FoundError,Microsoft.PowerShell.Commands.SetContentCom
+  mand
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> @'
+# Coûts
+
+Estimation **indicative** pour eu-west-3 (Paris), environnement dev allumé en continu (730 h/mois). Prix à vérifier sur l'AWS Pricing Calculator : ils varient selon la région et la date.
+
+| Ressource | Hypothèse | Prix unitaire (approx.) | Mensuel (USD) |
+|---|---|---|---|
+| NAT Gateway | 1 passerelle + traitement de données | 0,045 à 0,050 $/h | ~35 |
+| ALB | 1 ALB + LCU faible | 0,0225 $/h + ~0,008 $/h LCU | ~22 |
+| EC2 t3.micro | 2 instances | 0,0118 $/h | ~17 |
+| RDS MySQL db.t3.micro | Single-AZ, 20 Go | ~15 $/mois + stockage | ~17 |
+| EBS gp3 | 2 x 8 Go | - | ~2 |
+| IPv4 publiques | ~3 (ALB x2, NAT) | 0,005 $/h | ~11 |
+| S3 + Secrets Manager | Volume négligeable | - | ~1 |
+| **Total** | | | **~105 $/mois, soit ~0,14 $/h** |
+
+## Conséquences
+- Un test de 2 h coûte environ 0,30 $ : **détruire après chaque session**.
+- Laissé allumé un mois : ~105 $.
+- Le bucket de state et l'OIDC coûtent quasiment rien.
+
+## Optimisations
+- 1 seule NAT Gateway (au lieu d'une par AZ) : déjà appliqué.
+- Désactiver la NAT (`enable_nat_gateway = false`) si les instances n'ont pas besoin d'Internet.
+- Prod : Multi-AZ RDS (~x2 sur la base), instances plus grosses, 2 NAT.
+- Budget AWS avec alerte (ex. 10 $) recommandé.
+'@ | Set-Content -Encoding utf8 docs\couts.md
+Set-Content : Impossible de trouver une partie du chemin d'accès 'C:\Users\R I 
+B\terraformcloudproject\environments\dev\docs\couts.md'.
+Au caractère Ligne:27 : 6
++ '@ | Set-Content -Encoding utf8 docs\couts.md
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\R I B\...v\docs\couts.md:String) [Set-Content], 
+DirectoryNotFoundException
+    + FullyQualifiedErrorId : GetContentWriterDirectoryNotFoundError,Microsoft.PowerShell.Commands.SetContentCommand
+Set-Content : Impossible de trouver une partie du chemin
+d'accès 'C:\Users\R I
+B\terraformcloudproject\environments\dev\docs\couts.md'.
+Au caractère Ligne:27 : 6
++ '@ | Set-Content -Encoding utf8 docs\couts.md
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\R
+   I B\...v\docs\couts.md:String) [Set-Content], Director
+  yNotFoundException
+    + FullyQualifiedErrorId : GetContentWriterDirectoryNot
+   FoundError,Microsoft.PowerShell.Commands.SetContentCom
+  mand
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> @'
+# Architecture
+
+```mermaid
+flowchart TB
+  user([Internet])
+  subgraph vpc["VPC 10.20.0.0/16 (eu-west-3)"]
+    igw[Internet Gateway]
+    subgraph pub["Sous-réseaux publics (2 AZ)"]
+      alb[Application Load Balancer<br/>HTTP 80]
+      nat[NAT Gateway]
+    end
+    subgraph app["Sous-réseaux privés app (2 AZ)"]
+      asg[Auto Scaling Group<br/>EC2 nginx, min 2 / max 4]
+    end
+    subgraph db["Sous-réseaux privés DB (2 AZ)"]
+      rds[(RDS MySQL 8.4<br/>chiffré, non public)]
+    end
+  end
+  s3[(S3 assets)]
+  sm[Secrets Manager]
+  ssm[SSM Session Manager]
+
+  user --> igw --> alb
+  alb -->|80, SG ALB| asg
+  asg -->|3306, SG App| rds
+  asg --> nat --> igw
+  asg -.-> ssm
+  rds -.-> sm
+  asg -.-> s3
+```
+
+## Flux de sécurité
+Internet -> ALB (80/443) -> App (80 depuis le SG ALB) -> DB (3306 depuis le SG App).
+
+## Pipeline CI/CD
+```mermaid
+flowchart LR
+  pr[Pull Request] --> q[fmt + validate] --> p[plan + commentaire PR]
+  p --> m[merge main] --> d[workflow_dispatch] --> a[apply via OIDC + environnement GitHub]
+```
+'@ | Set-Content -Encoding utf8 docs\architecture.md
+Set-Content : Impossible de trouver une partie du chemin d'accès 'C:\Users\R I 
+B\terraformcloudproject\environments\dev\docs\architecture.md'.
+Au caractère Ligne:42 : 6
++ '@ | Set-Content -Encoding utf8 docs\architecture.md
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\R I B\...architecture.md:String) [Set-Content], 
+DirectoryNotFoundException
+    + FullyQualifiedErrorId : GetContentWriterDirectoryNotFoundError,Microsoft.PowerShell.Commands.SetContentCommand
+Set-Content : Impossible de trouver une partie du chemin
+d'accès 'C:\Users\R I B\terraformcloudproject\environments\
+dev\docs\architecture.md'.
+Au caractère Ligne:42 : 6
++ '@ | Set-Content -Encoding utf8 docs\architecture.md
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\R
+   I B\...architecture.md:String) [Set-Content], Director
+  yNotFoundException
+    + FullyQualifiedErrorId : GetContentWriterDirectoryNot
+   FoundError,Microsoft.PowerShell.Commands.SetContentCom
+  mand
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> git add README.md modules docs
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> git commit -m "docs: add module READMEs, main README, security/tests/costs docs and architecture"
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> git push -u origin docs/documentation
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> gh pr create --fill
+gh : Le terme «gh» n'est pas reconnu comme nom d'applet de commande, fonction, fichier de script ou programme 
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin d'accès existe, vérifiez que le chemin d'accès est correct 
+et réessayez.
+Au caractère Ligne:1 : 1
++ gh pr create --fill
++ ~~
+    + CategoryInfo          : ObjectNotFound: (gh:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+gh : Le terme «gh» n'est pas reconnu comme nom d'applet de
+commande, fonction, fichier de script ou programme
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin
+d'accès existe, vérifiez que le chemin d'accès est correct
+et réessayez.
+Au caractère Ligne:1 : 1
++ gh pr create --fill
++ ~~
+    + CategoryInfo          : ObjectNotFound: (gh:String)
+   [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> Get-Location
+
+Path
+----
+C:\Users\R I B\terraformcloudproject
+
+
+PS C:\Users\R I B\terraformcloudproject> @'
+# Projet Terraform 5 : infrastructure AWS modulaire avec CI/CD
+
+Infrastructure AWS (région eu-west-3) décrite en Terraform, découpée en modules réutilisables, déployée dans 3 environnements (dev, test, prod) via un pipeline GitHub Actions authentifié par OIDC (aucune clé AWS stockée).
+
+Architecture détaillée : [docs/architecture.md](docs/architecture.md)
+
+## Structure
+@'
+
+## Variables d'environnement (principales)
+| Variable | dev | test | prod |
+|---|---|---|---|
+| instance_type | t3.micro | à adapter | à adapter |
+| db_multi_az | false | à adapter | recommandé true |
+| db_skip_final_snapshot | true | à adapter | false |
+
+Sorties : `vpc_id`, `alb_dns_name`, `asg_name`, `assets_bucket_name`, `db_endpoint`, `db_secret_arn`, ids de sous-réseaux.
+
+## Procédure CI/CD
+1. Créer une branche et modifier `modules/**` ou `environments/**`.
+2. Ouvrir une Pull Request : le workflow lance `fmt -check`, `validate` (3 environnements) puis `plan` (commenté dans la PR).
+3. Relire le plan, faire valider, fusionner dans `main`.
+4. Déploiement : Actions > Terraform > *Run workflow* sur `main`, choisir l'environnement. L'apply passe par l'environnement GitHub (validation manuelle requise pour test et prod).
+
+## Coûts et limites
+- Environnement dev allumé en continu : environ 0,14 USD/heure (voir [docs/couts.md](docs/couts.md)). Toujours `destroy` après les tests.
+- Pas de HTTPS (certificat ACM et domaine nécessaires).
+- Une seule NAT Gateway (économie, mais point de défaillance unique).
+- Prod : jamais déployée dans le cadre du projet (plan uniquement).
+
+## Dépannage
+| Symptôme | Cause / solution |
+|---|---|
+| `AccessDenied` à l'init ou au plan | Mauvais profil AWS : `aws sts get-caller-identity` |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | Le `sub` OIDC ne correspond pas au repo : vérifier `github_repo` dans `bootstrap/github-oidc.tf` |
+| Création de l'ASG en échec au premier apply | Propagation du service-linked role : attendre 1 à 2 min et relancer l'apply |
+| Cibles `unhealthy` au début | nginx s'installe : attendre quelques minutes |
+| Workflow non déclenché | Le filtre `paths` ignore les changements hors `modules/`, `environments/`, `.github/workflows/` |
+'@ | Add-Content -Encoding utf8 README.md
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem README.md, docs\*.md, modules\*\README.md | Select-Object FullName
+
+FullName
+--------
+C:\Users\R I B\terraformcloudproject\README.md
+C:\Users\R I B\terraformcloudproject\modules\compute\REA...
+C:\Users\R I B\terraformcloudproject\modules\database\RE...
+C:\Users\R I B\terraformcloudproject\modules\load-balanc...
+C:\Users\R I B\terraformcloudproject\modules\network\REA...
+C:\Users\R I B\terraformcloudproject\modules\security\RE...
+C:\Users\R I B\terraformcloudproject\modules\storage\REA...
+
+
+PS C:\Users\R I B\terraformcloudproject> git add README.md modules docs
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add module READMEs, main README, security/tests/costs docs and architecture"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> Get-Content docs\test-panne.txt | Select-Object -First 40
+**********************
+Début de la transcription Windows PowerShell
+Heure de début : 20261130013334
+Nom d'utilisateur : LAPTOP-GM6NSLH0\R I B
+Utilisateur runAs :  LAPTOP-GM6NSLH0\R I B
+Nom de la configuration :
+Ordinateur : LAPTOP-GM6NSLH0 (Microsoft Windows NT 10.0.26200.0)
+Application hôte : C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+ID de processus : 33528
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+Transcription démarrée, le fichier de sortie est ..\..\docs\test-panne.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ids = aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].InstanceId" --output text
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $first = ($ids -split "\s+")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 stop-instances --instance-ids $first
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..30 | ForEach-Object {
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "erreur" }
+  Start-Sleep 2
+}
+>> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Impossible de lier le paramètre « Uri ». Impossible de convertir la valeur « http:// » en type « System.Uri ». Erreur : « URI non valide : Impossible d'analyser le nom d'hôte. » »
+erreur
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs\*.md | Select-Object Name
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject\environments\dev"
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform init
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform apply
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Start-Transcript -Path ..\..\docs\test-panne.txt -Force
+Transcription démarrée, le fichier de sortie est ..\..\docs\test-panne.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "URL = $url"
+URL = cloud5-dev-alb-234133583.eu-west-3.elb.amazonaws.com
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $ids = aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].InstanceId" --output text
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "Instances = $ids"
+Instances = i-03ebb105b1140e9a5	i-07a479287b3a5236b
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Avant panne ---"
+--- Avant panne ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..4 | ForEach-Object { [regex]::Match((Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 10).Content, 'Host: [^<]+').Value; Start-Sleep 1 }
+Host: ip-10-20-12-141.eu-west-3.compute.internal
+Host: ip-10-20-11-216.eu-west-3.compute.internal
+Host: ip-10-20-12-141.eu-west-3.compute.internal
+Host: ip-10-20-11-216.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $first = ($ids -split "\s+")[0]
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Suppression de l'instance $first ---"
+--- Suppression de l'instance i-03ebb105b1140e9a5 ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 terminate-instances --instance-ids $first
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Service pendant la panne et la récupération ---"
+--- Service pendant la panne et la récupération ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> 1..40 | ForEach-Object {
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; "$(Get-Date -Format HH:mm:ss) OK " + [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "$(Get-Date -Format HH:mm:ss) erreur" }
+  Start-Sleep 5
+}
+09:14:34 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « 
+502 Bad Gateway
+
+502 Bad Gateway
+
+
+ »
+09:14:39 erreur
+09:14:44 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Le délai de l’opération a expiré. »
+09:14:54 erreur
+09:14:59 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:04 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:10 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:20 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:25 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:30 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:35 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:40 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:45 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:50 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:55 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:00 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:05 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:10 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:21 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:26 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:31 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:36 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:41 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:46 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:51 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:56 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:01 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:06 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:12 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:17 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:22 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:27 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:32 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:37 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:42 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:48 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:53 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:58 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Instances après récupération ---"
+--- Instances après récupération ---
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running,pending" --query "Reservations[].Instances[].[InstanceId,State.Name]" --output text
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> aws ec2 describe-instances --filters "Name=tag:Name,Values=cloud5-dev-app" "Name=instance-state-name,Values=running,pending" --query "Reservations[].Instances[].[InstanceId,State.Name]" --output text
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $db = (terraform output -raw db_endpoint) -replace ':.*',''
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Test-NetConnection $db -Port 3306 | Select-Object ComputerName, TcpTestSucceeded
+AVERTISSEMENT : TCP connect to (10.20.22.205 : 3306) failed
+AVERTISSEMENT : Ping to 10.20.22.205 failed with status: TimedOut
+
+ComputerName                                           TcpT
+                                                       estS
+                                                       ucce
+                                                       eded
+------------                                           ----
+cloud5-dev-db.c9u260gue7yl.eu-west-3.rds.amazonaws.com ...e
+
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Stop-Transcript
+Transcription arrêtée, le fichier de sortie est C:\Users\R I B\terraformcloudproject\docs\test-panne.txt
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> git add docs
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add security/tests/costs/architecture and valid failure test evidence"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> cd "C:\Users\R I B\terraformcloudproject"
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs\*.md | Select-Object Name
+PS C:\Users\R I B\terraformcloudproject> Get-Location
+
+Path
+----
+C:\Users\R I B\terraformcloudproject
+
+
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs | Select-Object Name
+
+Name
+----
+Capture d’écran 2026-11-29 214529.png
+Capture d’écran 2026-11-29 214746.png
+Capture d’écran 2026-11-29 215117.png
+Capture d’écran 2026-11-29 215234.png
+Capture d’écran 2026-11-29 215355.png
+Capture d’écran 2026-11-29 215450.png
+Capture d’écran 2026-11-29 215600.png
+Capture d’écran 2026-11-29 215736.png
+Capture d’écran 2026-11-29 220150.png
+Capture d’écran 2026-11-29 220600.png
+Capture d’écran 2026-11-29 220821.png
+Capture d’écran 2026-11-29 220911.png
+Capture d’écran 2026-11-29 221112.png
+Capture d’écran 2026-11-29 221129.png
+Capture d’écran 2026-11-29 221155.png
+Capture d’écran 2026-11-29 221330.png
+Capture d’écran 2026-11-29 221350.png
+Capture d’écran 2026-11-29 221420.png
+Capture d’écran 2026-11-29 222309.png
+Capture d’écran 2026-11-29 223901.png
+Capture d’écran 2026-11-29 223931.png
+Capture d’écran 2026-11-29 224005.png
+Capture d’écran 2026-11-29 224043.png
+Capture d’écran 2026-11-29 224105.png
+Capture d’écran 2026-11-29 234930.png
+Capture d’écran 2026-11-29 235722.png
+Capture d’écran 2026-11-29 235812.png
+Capture d’écran 2026-11-30 002027.png
+Capture d’écran 2026-11-30 003057.png
+Capture d’écran 2026-11-30 011127.png
+Capture d’écran 2026-11-30 011203.png
+Capture d’écran 2026-11-30 011304.png
+Capture d’écran 2026-11-30 012346.png
+journal-dev.txt
+plan-dev.txt
+test-panne.txt
+tests-dev.txt
+
+
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs\*.md | Select-Object Name
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\test-panne.txt -Pattern "URL =|Instances =|Suppression|OK |erreur|Terminating|Launching|Successful|InProgress" | Select-Object -First 60 | ForEach-Object { $_.Line }
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "URL = $url"
+URL = cloud5-dev-alb-234133583.eu-west-3.elb.amazonaws.com
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "Instances = $ids"
+Instances = i-03ebb105b1140e9a5	i-07a479287b3a5236b
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Suppression de l'instance $first ---"
+--- Suppression de l'instance i-03ebb105b1140e9a5 ---
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; "$(Get-Date -Format HH:mm:ss) OK " + [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "$(Get-Date -Format HH:mm:ss) erreur" }
+09:14:34 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : «
+09:14:39 erreur
+09:14:44 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Le délai de l’opération a expiré. »
+09:14:54 erreur
+09:14:59 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:04 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:10 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:20 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:25 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:30 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:35 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:40 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:45 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:50 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:55 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:00 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:05 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:10 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:21 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:26 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:31 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:36 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:41 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:46 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:51 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:56 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:01 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:06 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:12 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:17 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:22 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:27 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:32 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:37 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:42 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:48 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:53 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:58 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject> Get-ChildItem docs\*.md | Select-Object Name
+PS C:\Users\R I B\terraformcloudproject> Select-String -Path docs\test-panne.txt -Pattern "URL =|Instances =|Suppression|OK |erreur|Terminating|Launching|Successful|InProgress" | Select-Object -First 60 | ForEach-Object { $_.Line }
+PS C:\Users\R I B\terraformcloudproject\environments\dev> $url = terraform output -raw alb_dns_name
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "URL = $url"
+URL = cloud5-dev-alb-234133583.eu-west-3.elb.amazonaws.com
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "Instances = $ids"
+Instances = i-03ebb105b1140e9a5	i-07a479287b3a5236b
+PS C:\Users\R I B\terraformcloudproject\environments\dev> "--- Suppression de l'instance $first ---"
+--- Suppression de l'instance i-03ebb105b1140e9a5 ---
+  try { $r = Invoke-WebRequest -UseBasicParsing "http://$url" -TimeoutSec 5; "$(Get-Date -Format HH:mm:ss) OK " + [regex]::Match($r.Content, 'Host: [^<]+').Value } catch { "$(Get-Date -Format HH:mm:ss) erreur" }
+09:14:34 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : «
+09:14:39 erreur
+09:14:44 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject\environments\dev> Erreur de terminaison (Invoke-WebRequest) : « Le délai de l’opération a expiré. »
+09:14:54 erreur
+09:14:59 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:04 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:10 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:20 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:25 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:30 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:35 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:40 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:45 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:50 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:15:55 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:00 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:05 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:10 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:15 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:21 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:26 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:31 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:36 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:41 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:46 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:16:51 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:16:56 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:01 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:06 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:12 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:17 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:22 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:27 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:32 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:37 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:42 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:48 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+09:17:53 OK Host: ip-10-20-11-237.eu-west-3.compute.internal
+09:17:58 OK Host: ip-10-20-12-141.eu-west-3.compute.internal
+PS C:\Users\R I B\terraformcloudproject> cd environments\dev
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd ..\..
+PS C:\Users\R I B\terraformcloudproject> git add README.md modules docs
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add documentation and test evidence"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject> cd environments\dev
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd ..\..
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-nat-gateways --filter "Name=state,Values=available" --query "NatGateways[].NatGatewayId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws elbv2 describe-load-balancers --query "LoadBalancers[].LoadBalancerName" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws rds describe-db-instances --query "DBInstances[].DBInstanceIdentifier" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-nat-gateways --nat-gateway-ids nat-0dc3413addb262677 --query "NatGateways[].[VpcId,SubnetId,CreateTime,Tags]" --output json
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock,Tags[?Key=='Name'].Value|[0]]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> "--- Instances ---"
+--- Instances ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-instances --filters "Name=vpc-id,Values=$vpc" "Name=instance-state-name,Values=running,pending,stopped" --query "Reservations[].Instances[].InstanceId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Load balancers ---"
+--- Load balancers ---
+PS C:\Users\R I B\terraformcloudproject> aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$vpc'].LoadBalancerName" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Sous-réseaux ---"
+--- Sous-réseaux ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" --query "Subnets[].SubnetId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- IP élastiques ---"
+--- IP élastiques ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-addresses --query "Addresses[].[AllocationId,PublicIp,AssociationId]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Auto Scaling ---"
+--- Auto Scaling ---
+PS C:\Users\R I B\terraformcloudproject> aws autoscaling describe-auto-scaling-groups --query "AutoScalingGroups[].AutoScalingGroupName" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> $nat = "nat-0dc3413addb262677"
+PS C:\Users\R I B\terraformcloudproject> # NAT Gateway puis son IP élastique
+PS C:\Users\R I B\terraformcloudproject> $eip = aws ec2 describe-nat-gateways --nat-gateway-ids $nat --query "NatGateways[0].NatGatewayAddresses[0].AllocationId" --output text
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-nat-gateway --nat-gateway-id $nat
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 wait nat-gateway-deleted --nat-gateway-ids $nat
+
+PS C:\Users\R I B\terraformcloudproject> if ($eip -and $eip -ne "None") { aws ec2 release-address --allocation-id $eip }
+
+PS C:\Users\R I B\terraformcloudproject> # Internet Gateway
+PS C:\Users\R I B\terraformcloudproject> $igw = aws ec2 describe-internet-gateways --filters "Name=attachment.vpc-id,Values=$vpc" --query "InternetGateways[0].InternetGatewayId" --output text
+PS C:\Users\R I B\terraformcloudproject> if ($igw -and $igw -ne "None") {
+  aws ec2 detach-internet-gateway --internet-gateway-id $igw --vpc-id $vpc
+  aws ec2 delete-internet-gateway --internet-gateway-id $igw
+}
+
+
+PS C:\Users\R I B\terraformcloudproject> # Sous-réseaux
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" --query "Subnets[].SubnetId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-subnet --subnet-id $_ }
+
+
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> # Tables de routage (hors table principale)
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-route-tables --filters "Name=vpc-id,Values=$vpc" --query "RouteTables[?Associations[0].Main!=``true``].RouteTableId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-route-table --route-table-id $_ }
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> # Security Groups (hors default)
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-security-group --group-id $_ }
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> # VPC
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-nat-gateways --filter "Name=state,Values=available" --query "NatGateways[].NatGatewayId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-addresses --query "Addresses[].PublicIp" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> "--- Interfaces réseau ---"
+--- Interfaces réseau ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=$vpc" --query "NetworkInterfaces[].[NetworkInterfaceId,Status,Description,SubnetId]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Instances ---"
+--- Instances ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-instances --filters "Name=vpc-id,Values=$vpc" --query "Reservations[].Instances[].[InstanceId,State.Name]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Load balancers ---"
+--- Load balancers ---
+PS C:\Users\R I B\terraformcloudproject> aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$vpc'].LoadBalancerArn" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- RDS ---"
+--- RDS ---
+PS C:\Users\R I B\terraformcloudproject> aws rds describe-db-instances --query "DBInstances[].[DBInstanceIdentifier,DBInstanceStatus]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Endpoints VPC ---"
+--- Endpoints VPC ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=$vpc" --query "VpcEndpoints[].VpcEndpointId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-instances --instance-ids i-0dd79b72927f9e343 --query "Reservations[].Instances[].[LaunchTime,InstanceType,Tags]" --output json
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "VpcEndpoints[].[VpcEndpointId,ServiceName,VpcEndpointType,State,CreationTimestamp]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "VpcEndpoints[].Tags" --output json
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 terminate-instances --instance-ids i-0dd79b72927f9e343
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc-endpoints --vpc-endpoint-ids vpce-0e1502c1a8b4cda6a vpce-0a57035bb6effa5c4 vpce-03a119707e691abcc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "VpcEndpoints[].[VpcEndpointId,State]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "NetworkInterfaces[].[NetworkInterfaceId,Status,Description]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" --query "Subnets[].SubnetId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-subnet --subnet-id $_ }
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-route-tables --filters "Name=vpc-id,Values=$vpc" --query "RouteTables[?Associations[0].Main!=``true``].RouteTableId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-route-table --route-table-id $_ }
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-security-group --group-id $_ }
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpcaws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-nat-gateways --filter "Name=state,Values=available" --query "NatGateways[].NatGatewayId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-addresses --query "Addresses[].PublicIp" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --query "VpcEndpoints[].VpcEndpointId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-instances --filters "Name=instance-state-name,Values=running,stopped,pending" --query "Reservations[].Instances[].InstanceId" --output textaws ec2 describe-vpc-endpoints --query "VpcEndpoints[].[VpcEndpointId,State]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> *aws ec2 describe-vpc-endpoints --query "VpcEndpoints[].[VpcEndpointId,State]" --output text
+*aws : Le terme «*aws» n'est pas reconnu comme nom d'applet de commande, fonction, fichier de script ou programme 
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin d'accès existe, vérifiez que le chemin d'accès est correct 
+et réessayez.
+Au caractère Ligne:1 : 1
++ *aws ec2 describe-vpc-endpoints --query "VpcEndpoints[].[VpcEndpointI ...
++ ~~~~
+    + CategoryInfo          : ObjectNotFound: (*aws:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+*aws : Le terme «*aws» n'est pas reconnu comme nom
+d'applet de commande, fonction, fichier de script ou
+programme exécutable. Vérifiez l'orthographe du nom, ou si
+un chemin d'accès existe, vérifiez que le chemin d'accès
+est correct et réessayez.
+Au caractère Ligne:1 : 1
++ *aws ec2 describe-vpc-endpoints --query
+"VpcEndpoints[].[VpcEndpointI ...
++ ~~~~
+    + CategoryInfo          : ObjectNotFound: (*aws:String
+   ) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --query "VpcEndpoints[].[VpcEndpointId,State]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "NetworkInterfaces[].[NetworkInterfaceId,Status,Description]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" --query "Subnets[].SubnetId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-subnet --subnet-id $_ }
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-route-tables --filters "Name=vpc-id,Values=$vpc" --query "RouteTables[?Associations[0].Main!=``true``].RouteTableId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-route-table --route-table-id $_ }
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-security-group --group-id $_ }
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-security-group --group-id $_ }
+
+
+
+PS C:\Users\R I B\terraformcloudproject> $sgs = (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ }
+PS C:\Users\R I B\terraformcloudproject> $sgs | ForEach-Object {
+  $perms = aws ec2 describe-security-groups --group-ids $_ --query "SecurityGroups[0].IpPermissions" --output json
+  if ($perms -ne "[]") { $perms | Set-Content -Encoding ascii "$env:TEMP\perm.json"; aws ec2 revoke-security-group-ingress --group-id $_ --ip-permissions "file://$env:TEMP\perm.json" }
+}
+
+
+
+PS C:\Users\R I B\terraformcloudproject> $sgs | ForEach-Object { aws ec2 delete-security-group --group-id $_ }aws ec2 delete-vpc --vpc-id $vpc
+>> Erreur de terminaison (ForEach-Object) : « Impossible de lier le paramètre « RemainingScripts ». Impossible de convertir la valeur « aws » du type « System.String » en type « System.Management.Automation.ScriptBlock ». »
+ForEach-Object : Impossible de lier le paramètre «RemainingScripts». Impossible de convertir la valeur «aws» du type «
+System.String» en type «System.Management.Automation.ScriptBlock».
+Au caractère Ligne:1 : 8
++ $sgs | ForEach-Object { aws ec2 delete-security-group --group-id $_ } ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidArgument : (:) [ForEach-Object], ParameterBindingException
+    + FullyQualifiedErrorId : CannotConvertArgumentNoMessage,Microsoft.PowerShell.Commands.ForEachObjectCommand
+ForEach-Object : Impossible de lier le paramètre «
+RemainingScripts». Impossible de convertir la valeur «aws»
+du type «System.String» en type «
+System.Management.Automation.ScriptBlock».
+Au caractère Ligne:1 : 8
++ $sgs | ForEach-Object { aws ec2 delete-security-group
+--group-id $_ } ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~
+    + CategoryInfo          : InvalidArgument : (:) [ForEa
+   ch-Object], ParameterBindingException
+    + FullyQualifiedErrorId : CannotConvertArgumentNoMessa
+   ge,Microsoft.PowerShell.Commands.ForEachObjectCommand
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[].[GroupId,GroupName]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=$vpc" --query "NetworkInterfaces[].[NetworkInterfaceId,Description]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-0c57f11b308a58d2a
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-0f7b9cca872652188
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-08745d35c7dff3b14
+
+PS C:\Users\R I B\terraformcloudproject> $sgs = "sg-0c57f11b308a58d2a","sg-0f7b9cca872652188"
+PS C:\Users\R I B\terraformcloudproject> foreach ($g in $sgs) {
+  $in = aws ec2 describe-security-groups --group-ids $g --query "SecurityGroups[0].IpPermissions" --output json
+  if ($in -ne "[]") { $in | Set-Content -Encoding ascii "$env:TEMP\in.json"; aws ec2 revoke-security-group-ingress --group-id $g --ip-permissions "file://$env:TEMP\in.json" }
+  $out = aws ec2 describe-security-groups --group-ids $g --query "SecurityGroups[0].IpPermissionsEgress" --output json
+  if ($out -ne "[]") { $out | Set-Content -Encoding ascii "$env:TEMP\out.json"; aws ec2 revoke-security-group-egress --group-id $g --ip-permissions "file://$env:TEMP\out.json" }
+}
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-0c57f11b308a58d2a
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-0f7b9cca872652188
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=group-id,Values=sg-0c57f11b308a58d2a,sg-0f7b9cca872652188" --query "NetworkInterfaces[].[NetworkInterfaceId,Description,Status]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-security-groups --filters "Name=ip-permission.group-id,Values=sg-0c57f11b308a58d2a,sg-0f7b9cca872652188" --query "SecurityGroups[].[GroupId,GroupName]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-volumes --query "Volumes[].[VolumeId,State,Size]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws s3 ls
+
+PS C:\Users\R I B\terraformcloudproject> aws secretsmanager list-secrets --query "SecretList[].Name" --output text
+
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
