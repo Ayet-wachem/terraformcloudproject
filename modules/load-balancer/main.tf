@@ -1,10 +1,11 @@
 resource "aws_lb" "this" {
-  name               = "${var.name_prefix}-alb"
-  load_balancer_type = "application"
-  internal           = false
-  security_groups    = [var.alb_security_group_id]
-  subnets            = var.public_subnet_ids
-  tags               = { Name = "${var.name_prefix}-alb" }
+  name                       = "${var.name_prefix}-alb"
+  load_balancer_type         = "application"
+  internal                   = false
+  drop_invalid_header_fields = true
+  security_groups            = [var.alb_security_group_id]
+  subnets                    = var.public_subnet_ids
+  tags                       = { Name = "${var.name_prefix}-alb" }
 }
 
 resource "aws_lb_target_group" "app" {
