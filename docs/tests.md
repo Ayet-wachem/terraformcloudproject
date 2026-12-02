@@ -1,6 +1,6 @@
 # Tests
 
-Tests réalisés sur l'environnement `dev` (région eu-west-3). Les résultats ci-dessous viennent des transcriptions PowerShell conservées dans `docs/tests-dev.txt` et `docs/test-panne.txt`.
+Tests réalisés sur l'environnement `dev` (région eu-west-3). Les résultats ci-dessous viennent des transcriptions PowerShell conservées dans `docs/tests-dev.txt`, `docs/test-panne.txt` et `docs/test-panne-2.txt`.
 
 ## 1. Répartition de charge (ALB)
 
@@ -41,18 +41,29 @@ Test-NetConnection $db -Port 3306 | Select-Object ComputerName, TcpTestSucceeded
 
 ## 3. Panne d'une instance (auto-réparation)
 
-**Objectif :** vérifier que l'Auto Scaling Group remplace une instance supprimée.
+**Objectif :** vérifier que le site reste disponible quand une instance tombe, et que l'Auto Scaling Group la remplace automatiquement.
 
-**Statut :** à compléter. Les extraits conservés ne montrent pas l'étape de panne ni la récupération : les requêtes `describe-instances` et `describe-auto-scaling-groups` lancées après la manipulation ne renvoient aucune ligne. Aucun résultat n'est donc affirmé ici.
+**Méthode :** enregistrée dans `docs/test-panne-2.txt` (transcription PowerShell, 02/12/2026).
 
-À renseigner à partir de `docs/test-panne.txt` ou d'un nouveau test :
+1. État initial : 2 instances `InService` et `Healthy`, une par zone (`eu-west-3a` et `eu-west-3b`). 10 requêtes HTTP alternent entre les deux instances (`10.20.12.199` et `10.20.11.156`).
+2. Panne : suppression de l'instance de la zone `eu-west-3b` (`i-03ae0cc22d988daf6`) avec `aws ec2 terminate-instances`.
+3. Pendant et après la panne : 60 requêtes HTTP, une toutes les 3 secondes, horodatées.
+4. Vérification de l'ASG avec `aws autoscaling describe-auto-scaling-groups`.
 
-| Étape | Commande | Résultat observé |
-|---|---|---|
-| Instances avant la panne | `aws autoscaling describe-auto-scaling-groups ...` | à compléter |
-| Arrêt ou suppression d'une instance | `aws ec2 terminate-instances ...` | à compléter |
-| Site toujours accessible via l'ALB | requêtes HTTP en boucle | à compléter |
-| Nouvelle instance créée par l'ASG | `describe-auto-scaling-groups` | à compléter |
+**Résultats :**
+
+| Moment | Observation |
+|---|---|
+| 11:12:35 à 11:12:53 | 3 erreurs sur 60 requêtes (une erreur 502 de l'ALB, puis deux délais dépassés) : le temps que l'ALB retire l'instance supprimée |
+| 11:12:38 à 11:14:05 | le site répond, uniquement depuis l'instance restante (`10.20.11.156`, zone 3a) |
+| 11:14:08 | une nouvelle instance (`10.20.12.41`) répond : les deux instances alternent de nouveau |
+| Après le test | l'ASG contient une nouvelle instance `i-02b59be2a9fd701e5` en zone `eu-west-3b`, `InService` et `Healthy`, à côté de l'instance d'origine `i-0aae9d20f82bc5e2b` (zone 3a). L'instance supprimée apparaît en `Terminating` |
+
+Bilan des 60 requêtes : 57 réponses, 3 erreurs, toutes pendant les 20 premières secondes. Aucune interruption ensuite.
+
+**Conclusion :** la panne d'une instance n'interrompt pas le site, hormis une brève perturbation initiale. L'ASG détecte la perte et recrée l'instance dans la même zone en environ 1 min 30, sans intervention manuelle. Ce comportement justifie le minimum de 2 instances sur 2 zones.
+
+**Limites :** ce test ne couvre pas la panne d'une zone entière, ni celle de la NAT ou de la base RDS, qui sont uniquement en zone A (voir `securite.md`). Les tableaux de l'ASG ne sont pas enregistrés dans la transcription : ils ont été relevés à l'écran pendant le test.
 
 ## 4. Tests automatiques du pipeline
 
