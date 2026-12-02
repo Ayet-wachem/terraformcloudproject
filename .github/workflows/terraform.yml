@@ -60,9 +60,23 @@ jobs:
             fi
           done
 
+  trivy:
+    name: Trivy (sécurité IaC)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan Terraform (misconfigurations)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: config
+          scan-ref: .
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
   plan:
     name: plan (${{ needs.context.outputs.environment }})
-    needs: [context, quality]
+    needs: [context, quality, trivy]
     runs-on: ubuntu-latest
     env:
       ENV_DIR: environments/${{ needs.context.outputs.environment }}
