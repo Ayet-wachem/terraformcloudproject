@@ -3148,3 +3148,269 @@ PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform destroy
 PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
 
 PS C:\Users\R I B\terraformcloudproject\environments\dev> cd ..\..
+PS C:\Users\R I B\terraformcloudproject> git add README.md modules docs
+
+PS C:\Users\R I B\terraformcloudproject> git commit -m "docs: add documentation and test evidence"
+
+PS C:\Users\R I B\terraformcloudproject> git push
+
+PS C:\Users\R I B\terraformcloudproject> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject> cd environments\dev
+PS C:\Users\R I B\terraformcloudproject\environments\dev> terraform state list
+
+PS C:\Users\R I B\terraformcloudproject\environments\dev> cd ..\..
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-nat-gateways --filter "Name=state,Values=available" --query "NatGateways[].NatGatewayId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws elbv2 describe-load-balancers --query "LoadBalancers[].LoadBalancerName" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws rds describe-db-instances --query "DBInstances[].DBInstanceIdentifier" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-nat-gateways --nat-gateway-ids nat-0dc3413addb262677 --query "NatGateways[].[VpcId,SubnetId,CreateTime,Tags]" --output json
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock,Tags[?Key=='Name'].Value|[0]]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> "--- Instances ---"
+--- Instances ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-instances --filters "Name=vpc-id,Values=$vpc" "Name=instance-state-name,Values=running,pending,stopped" --query "Reservations[].Instances[].InstanceId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Load balancers ---"
+--- Load balancers ---
+PS C:\Users\R I B\terraformcloudproject> aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$vpc'].LoadBalancerName" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Sous-réseaux ---"
+--- Sous-réseaux ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" --query "Subnets[].SubnetId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- IP élastiques ---"
+--- IP élastiques ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-addresses --query "Addresses[].[AllocationId,PublicIp,AssociationId]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Auto Scaling ---"
+--- Auto Scaling ---
+PS C:\Users\R I B\terraformcloudproject> aws autoscaling describe-auto-scaling-groups --query "AutoScalingGroups[].AutoScalingGroupName" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> $nat = "nat-0dc3413addb262677"
+PS C:\Users\R I B\terraformcloudproject> # NAT Gateway puis son IP élastique
+PS C:\Users\R I B\terraformcloudproject> $eip = aws ec2 describe-nat-gateways --nat-gateway-ids $nat --query "NatGateways[0].NatGatewayAddresses[0].AllocationId" --output text
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-nat-gateway --nat-gateway-id $nat
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 wait nat-gateway-deleted --nat-gateway-ids $nat
+
+PS C:\Users\R I B\terraformcloudproject> if ($eip -and $eip -ne "None") { aws ec2 release-address --allocation-id $eip }
+
+PS C:\Users\R I B\terraformcloudproject> # Internet Gateway
+PS C:\Users\R I B\terraformcloudproject> $igw = aws ec2 describe-internet-gateways --filters "Name=attachment.vpc-id,Values=$vpc" --query "InternetGateways[0].InternetGatewayId" --output text
+PS C:\Users\R I B\terraformcloudproject> if ($igw -and $igw -ne "None") {
+  aws ec2 detach-internet-gateway --internet-gateway-id $igw --vpc-id $vpc
+  aws ec2 delete-internet-gateway --internet-gateway-id $igw
+}
+
+
+PS C:\Users\R I B\terraformcloudproject> # Sous-réseaux
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" --query "Subnets[].SubnetId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-subnet --subnet-id $_ }
+
+
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> # Tables de routage (hors table principale)
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-route-tables --filters "Name=vpc-id,Values=$vpc" --query "RouteTables[?Associations[0].Main!=``true``].RouteTableId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-route-table --route-table-id $_ }
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> # Security Groups (hors default)
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-security-group --group-id $_ }
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> # VPC
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-nat-gateways --filter "Name=state,Values=available" --query "NatGateways[].NatGatewayId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-addresses --query "Addresses[].PublicIp" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> "--- Interfaces réseau ---"
+--- Interfaces réseau ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=$vpc" --query "NetworkInterfaces[].[NetworkInterfaceId,Status,Description,SubnetId]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Instances ---"
+--- Instances ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-instances --filters "Name=vpc-id,Values=$vpc" --query "Reservations[].Instances[].[InstanceId,State.Name]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Load balancers ---"
+--- Load balancers ---
+PS C:\Users\R I B\terraformcloudproject> aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$vpc'].LoadBalancerArn" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- RDS ---"
+--- RDS ---
+PS C:\Users\R I B\terraformcloudproject> aws rds describe-db-instances --query "DBInstances[].[DBInstanceIdentifier,DBInstanceStatus]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> "--- Endpoints VPC ---"
+--- Endpoints VPC ---
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=$vpc" --query "VpcEndpoints[].VpcEndpointId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-instances --instance-ids i-0dd79b72927f9e343 --query "Reservations[].Instances[].[LaunchTime,InstanceType,Tags]" --output json
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "VpcEndpoints[].[VpcEndpointId,ServiceName,VpcEndpointType,State,CreationTimestamp]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "VpcEndpoints[].Tags" --output json
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 terminate-instances --instance-ids i-0dd79b72927f9e343
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc-endpoints --vpc-endpoint-ids vpce-0e1502c1a8b4cda6a vpce-0a57035bb6effa5c4 vpce-03a119707e691abcc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "VpcEndpoints[].[VpcEndpointId,State]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "NetworkInterfaces[].[NetworkInterfaceId,Status,Description]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" --query "Subnets[].SubnetId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-subnet --subnet-id $_ }
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-route-tables --filters "Name=vpc-id,Values=$vpc" --query "RouteTables[?Associations[0].Main!=``true``].RouteTableId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-route-table --route-table-id $_ }
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-security-group --group-id $_ }
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpcaws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-nat-gateways --filter "Name=state,Values=available" --query "NatGateways[].NatGatewayId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-addresses --query "Addresses[].PublicIp" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --query "VpcEndpoints[].VpcEndpointId" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-instances --filters "Name=instance-state-name,Values=running,stopped,pending" --query "Reservations[].Instances[].InstanceId" --output textaws ec2 describe-vpc-endpoints --query "VpcEndpoints[].[VpcEndpointId,State]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> *aws ec2 describe-vpc-endpoints --query "VpcEndpoints[].[VpcEndpointId,State]" --output text
+*aws : Le terme «*aws» n'est pas reconnu comme nom d'applet de commande, fonction, fichier de script ou programme 
+exécutable. Vérifiez l'orthographe du nom, ou si un chemin d'accès existe, vérifiez que le chemin d'accès est correct 
+et réessayez.
+Au caractère Ligne:1 : 1
++ *aws ec2 describe-vpc-endpoints --query "VpcEndpoints[].[VpcEndpointI ...
++ ~~~~
+    + CategoryInfo          : ObjectNotFound: (*aws:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+*aws : Le terme «*aws» n'est pas reconnu comme nom
+d'applet de commande, fonction, fichier de script ou
+programme exécutable. Vérifiez l'orthographe du nom, ou si
+un chemin d'accès existe, vérifiez que le chemin d'accès
+est correct et réessayez.
+Au caractère Ligne:1 : 1
++ *aws ec2 describe-vpc-endpoints --query
+"VpcEndpoints[].[VpcEndpointI ...
++ ~~~~
+    + CategoryInfo          : ObjectNotFound: (*aws:String
+   ) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpc-endpoints --query "VpcEndpoints[].[VpcEndpointId,State]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=vpc-09e412a66896f43af" --query "NetworkInterfaces[].[NetworkInterfaceId,Status,Description]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> $vpc = "vpc-09e412a66896f43af"
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" --query "Subnets[].SubnetId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-subnet --subnet-id $_ }
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-route-tables --filters "Name=vpc-id,Values=$vpc" --query "RouteTables[?Associations[0].Main!=``true``].RouteTableId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-route-table --route-table-id $_ }
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-security-group --group-id $_ }
+
+
+
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ } | ForEach-Object { aws ec2 delete-security-group --group-id $_ }
+
+
+
+PS C:\Users\R I B\terraformcloudproject> $sgs = (aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[?GroupName!='default'].GroupId" --output text) -split "\s+" | Where-Object { $_ }
+PS C:\Users\R I B\terraformcloudproject> $sgs | ForEach-Object {
+  $perms = aws ec2 describe-security-groups --group-ids $_ --query "SecurityGroups[0].IpPermissions" --output json
+  if ($perms -ne "[]") { $perms | Set-Content -Encoding ascii "$env:TEMP\perm.json"; aws ec2 revoke-security-group-ingress --group-id $_ --ip-permissions "file://$env:TEMP\perm.json" }
+}
+
+
+
+PS C:\Users\R I B\terraformcloudproject> $sgs | ForEach-Object { aws ec2 delete-security-group --group-id $_ }aws ec2 delete-vpc --vpc-id $vpc
+>> Erreur de terminaison (ForEach-Object) : « Impossible de lier le paramètre « RemainingScripts ». Impossible de convertir la valeur « aws » du type « System.String » en type « System.Management.Automation.ScriptBlock ». »
+ForEach-Object : Impossible de lier le paramètre «RemainingScripts». Impossible de convertir la valeur «aws» du type «
+System.String» en type «System.Management.Automation.ScriptBlock».
+Au caractère Ligne:1 : 8
++ $sgs | ForEach-Object { aws ec2 delete-security-group --group-id $_ } ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidArgument : (:) [ForEach-Object], ParameterBindingException
+    + FullyQualifiedErrorId : CannotConvertArgumentNoMessage,Microsoft.PowerShell.Commands.ForEachObjectCommand
+ForEach-Object : Impossible de lier le paramètre «
+RemainingScripts». Impossible de convertir la valeur «aws»
+du type «System.String» en type «
+System.Management.Automation.ScriptBlock».
+Au caractère Ligne:1 : 8
++ $sgs | ForEach-Object { aws ec2 delete-security-group
+--group-id $_ } ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~
+    + CategoryInfo          : InvalidArgument : (:) [ForEa
+   ch-Object], ParameterBindingException
+    + FullyQualifiedErrorId : CannotConvertArgumentNoMessa
+   ge,Microsoft.PowerShell.Commands.ForEachObjectCommand
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$vpc" --query "SecurityGroups[].[GroupId,GroupName]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=$vpc" --query "NetworkInterfaces[].[NetworkInterfaceId,Description]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-0c57f11b308a58d2a
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-0f7b9cca872652188
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-08745d35c7dff3b14
+
+PS C:\Users\R I B\terraformcloudproject> $sgs = "sg-0c57f11b308a58d2a","sg-0f7b9cca872652188"
+PS C:\Users\R I B\terraformcloudproject> foreach ($g in $sgs) {
+  $in = aws ec2 describe-security-groups --group-ids $g --query "SecurityGroups[0].IpPermissions" --output json
+  if ($in -ne "[]") { $in | Set-Content -Encoding ascii "$env:TEMP\in.json"; aws ec2 revoke-security-group-ingress --group-id $g --ip-permissions "file://$env:TEMP\in.json" }
+  $out = aws ec2 describe-security-groups --group-ids $g --query "SecurityGroups[0].IpPermissionsEgress" --output json
+  if ($out -ne "[]") { $out | Set-Content -Encoding ascii "$env:TEMP\out.json"; aws ec2 revoke-security-group-egress --group-id $g --ip-permissions "file://$env:TEMP\out.json" }
+}
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-0c57f11b308a58d2a
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-security-group --group-id sg-0f7b9cca872652188
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 delete-vpc --vpc-id $vpc
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-vpcs --query "Vpcs[].[VpcId,CidrBlock]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-network-interfaces --filters "Name=group-id,Values=sg-0c57f11b308a58d2a,sg-0f7b9cca872652188" --query "NetworkInterfaces[].[NetworkInterfaceId,Description,Status]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-security-groups --filters "Name=ip-permission.group-id,Values=sg-0c57f11b308a58d2a,sg-0f7b9cca872652188" --query "SecurityGroups[].[GroupId,GroupName]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws ec2 describe-volumes --query "Volumes[].[VolumeId,State,Size]" --output text
+
+PS C:\Users\R I B\terraformcloudproject> aws s3 ls
+
+PS C:\Users\R I B\terraformcloudproject> aws secretsmanager list-secrets --query "SecretList[].Name" --output text
+
+PS C:\Users\R I B\terraformcloudproject> git checkout main
+
+PS C:\Users\R I B\terraformcloudproject> git pull
+
