@@ -1,0 +1,8 @@
+# AWS-0053: ALB public voulu (point d'entree du site)
+AWS-0053
+# AWS-0054: HTTP seulement, pas de nom de domaine pour ACM/HTTPS
+AWS-0054
+# AWS-0104: sortie des instances via la NAT pour installer nginx
+AWS-0104
+# AWS-0132: SSE-S3 (AES256) actif, KMS ajoute cout et complexite
+AWS-0132
